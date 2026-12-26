@@ -31,6 +31,8 @@ jobs:
 
       - name: Checksums
         run: |
+          # the build ran as root (sudo); hand the artifacts back to the runner
+          sudo chown -R "$(id -u)":"$(id -g)" build/out
           cd build/out
           sha256sum telaris-node-os-*.iso > SHA256SUMS
           cat SHA256SUMS

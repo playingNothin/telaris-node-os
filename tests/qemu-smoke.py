@@ -84,22 +84,32 @@ class VM:
         raise TimeoutError("timed out waiting for %r" % pattern)
 
     def wait_shell(self, timeout=180):
-        """Wait for the automatic root shell on the serial console."""
+        """Wait for the automatic root shell on the serial console.
+
+        We only start sending keystrokes once the initramfs has printed its
+        marker: anything sent before that would land in the GRUB menu.
+        """
         end = time.time() + timeout
+        booted = False
         while time.time() < end:
-            if re.search(r"[#$] $", self.text) and self._ping():
-                return
             try:
                 self._pump(0.3)
             except EOFError:
                 break
+            if not booted:
+                if "TELARIS: initramfs" in self.text:
+                    booted = True
+                else:
+                    continue
+            if self._ping(3):
+                return
         raise TimeoutError("no root shell on the serial console")
 
-    def _ping(self):
+    def _ping(self, timeout=3):
         self.seq += 1
         mark = "__PING_%d__" % self.seq
         self.send('echo %s\n' % mark)
-        end = time.time() + 10
+        end = time.time() + timeout
         rx = re.compile(r"(?m)^%s\r?$" % mark)
         while time.time() < end:
             if rx.search(self.text):
