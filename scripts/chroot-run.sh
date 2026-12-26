@@ -27,11 +27,13 @@ BINDS="${TELARIS_CHROOT_BINDS:-}"
 # Inside the chroot, create a minimal /dev with bind-mounted host device
 # files (mknod is not allowed for unprivileged user namespaces).
 mount_mindev() {
-	local d="$1"
 	mount -t tmpfs -o mode=755,size=64k tmpfs "$ROOT/dev"
 	mkdir -p "$ROOT/dev/pts" "$ROOT/dev/shm"
 	for dev in null zero urandom random tty full; do
-		[ -e "/dev/$dev" ] && : > "$ROOT/dev/$dev" && mount --bind "/dev/$dev" "$ROOT/dev/$dev"
+		if [ -e "/dev/$dev" ]; then
+			: > "$ROOT/dev/$dev"
+			mount --bind "/dev/$dev" "$ROOT/dev/$dev"
+		fi
 	done
 	mount -t devpts devpts "$ROOT/dev/pts" 2>/dev/null || true
 	mount -t tmpfs -o mode=1777 tmpfs "$ROOT/dev/shm" 2>/dev/null || true
