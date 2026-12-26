@@ -138,10 +138,22 @@ if [ "$LIVE" = 1 ]; then
 		emergency_shell "the live medium has no /live/rootfs.squashfs"
 	fi
 
-	mount -t squashfs -o ro /mnt/cd/live/rootfs.squashfs /live/ro 2>/dev/null || {
-		mkdir -p /live/ro
-		mount -t squashfs -o ro /mnt/cd/live/rootfs.squashfs /live/ro
-	}
+	# The iso9660 filesystem spans the whole disk.  While it is mounted, the
+	# kernel refuses to mount a partition of the same disk (bd_may_claim:
+	# "Can't open blockdev" -> EBUSY), so the TELARIS_PERSIST partition could
+	# never be used.  Copy the squashfs to RAM, release the ISO mount, and
+	# mount the squashfs from the RAM copy (loop device) instead.
+	mkdir -p /run/live
+	say "copying rootfs.squashfs to RAM and releasing the ISO mount"
+	cp /mnt/cd/live/rootfs.squashfs /run/live/rootfs.squashfs || \
+		emergency_shell "cannot copy rootfs.squashfs to RAM"
+	cp /mnt/cd/boot/vmlinuz-linux /run/live/ 2>/dev/null || true
+	cp /mnt/cd/boot/initramfs-linux.img /run/live/ 2>/dev/null || true
+	cp /mnt/cd/telaris-release /run/live/ 2>/dev/null || true
+	umount /mnt/cd || emergency_shell "cannot release the live medium"
+	mkdir -p /live/ro
+	mount -t squashfs -o loop,ro /run/live/rootfs.squashfs /live/ro || \
+		emergency_shell "cannot mount the squashfs from RAM"
 
 	# Persistent overlay (optional): a partition labelled TELARIS_PERSIST
 	# (ext4, e.g. the rest of the USB stick) keeps changes and logs across
@@ -178,11 +190,11 @@ if [ "$LIVE" = 1 ]; then
 		-o lowerdir=/live/ro,upperdir=$UPPER,workdir=$WORK \
 		/newroot || emergency_shell "cannot mount the live overlay"
 
-	# Keep the ISO reachable from the live system (installer needs its kernel
-	# and squashfs) and remember where it lives.
-	mkdir -p /newroot/media/cdrom
-	mount --move /mnt/cd /newroot/media/cdrom 2>/dev/null || \
-		cp /mnt/cd/telaris-release /newroot/tmp/ 2>/dev/null
+	# The installer needs the kernel and initramfs; the ISO is not mounted
+	# anymore, so put them in /boot (and the squashfs copy lives in /run/live).
+	mkdir -p /newroot/boot
+	cp /run/live/vmlinuz-linux /newroot/boot/vmlinuz-linux 2>/dev/null || true
+	cp /run/live/initramfs-linux.img /newroot/boot/initramfs-linux.img 2>/dev/null || true
 	mkdir -p /newroot/run
 	echo "$ISO_DEV" > /newroot/run/telaris-live-source 2>/dev/null
 
