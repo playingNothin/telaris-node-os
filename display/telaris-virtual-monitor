@@ -20,5 +20,5 @@ PRIMARY=$(xrandr 2>/dev/null | awk '/ connected/ && !/^DVI-I-1/ {print $1; exit}
 
 if ! xrandr 2>/dev/null | grep -q "^$OUT connected"; then
 	xrandr --addmode "$OUT" 1920x1080 2>/dev/null || true
-	xrandr --output "$OUT" --mode 1920x1080 --left-of "$PRIMARY" 2>/dev/null || true
+	xrandr --output "$OUT" --mode 1920x1080 --right-of "$PRIMARY" 2>/dev/null || true
 fi

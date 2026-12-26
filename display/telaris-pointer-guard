@@ -27,7 +27,7 @@ def monitor_on():
 
 def enable():
     sh("xrandr", "--addmode", OUT, "1920x1080")
-    sh("xrandr", "--output", OUT, "--mode", "1920x1080", "--left-of", PRIMARY)
+    sh("xrandr", "--output", OUT, "--mode", "1920x1080", "--right-of", PRIMARY)
 
 
 def disable():
