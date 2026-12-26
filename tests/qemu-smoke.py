@@ -284,10 +284,10 @@ def main():
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     if not args.iso:
         out = os.path.join(repo, "build", "out")
-        isos = sorted(f for f in os.listdir(out) if f.endswith(".iso")) if os.path.isdir(out) else []
+        isos = [os.path.join(out, f) for f in os.listdir(out) if f.endswith(".iso")] if os.path.isdir(out) else []
         if not isos:
             sys.exit("no ISO found in build/out — build it first")
-        args.iso = os.path.join(out, isos[-1])
+        args.iso = max(isos, key=os.path.getmtime)   # newest, not lexicographic
     os.makedirs(args.logdir, exist_ok=True)
     if not args.disk:
         args.disk = os.path.join(args.logdir, "smoke-disk.raw")
