@@ -712,7 +712,7 @@ telaris-node exec "telaris-recovery status"
 | SSH recusa | Chave não instalada | Console do LG: `echo "ssh-ed25519 ..." >> /etc/telaris/authorized_keys` |
 | Display preto | master não está servindo / firewall | `telaris-display-master status`; `sudo ufw allow 5000/tcp`; `telaris-node exec "tail /var/log/telaris/display.log"` |
 | Display sem som/imagem travada | stream caiu | O receptor reconecta; verifique o encoder no master; `telaris-display-master logs` |
-| distccd recusa | IP fora das redes permitidas | Ajuste `--allow` em `/etc/conf.d/distccd` no nó |
+| distccd recusa | IP fora das redes permitidas | Ajuste `TELARIS_DISTCC_ALLOW` em `/etc/telaris/telaris.conf` no nó |
 | Compilação remota falha | toolchain diferente | Instale gcc/g++ no nó (`apk add gcc g++`); compare versões |
 | Boot lento no LG | pendrive/disco lento | Use o disco interno; o kernel é monolítico e grande (~12 MB) |
 

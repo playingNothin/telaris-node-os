@@ -31,7 +31,7 @@ fi
 "$REPO/scripts/chroot-run.sh" "$ROOTFS" apk add --no-cache \
 	build-base bash flex bison perl bc openssl-dev elfutils-dev \
 	ncurses-dev linux-headers xz cpio busybox-static pkgconf \
-	squashfs-tools ffmpeg-dev sdl2-dev \
+	squashfs-tools ffmpeg-dev sdl2-dev curl \
 	grub grub-efi grub-bios xorriso mtools >/dev/null
 
 echo ">> chroot ready: $ROOTFS"
