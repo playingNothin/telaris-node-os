@@ -75,6 +75,7 @@ mkdir -p "$TARGET/root/.ssh" "$TARGET/etc/telaris" "$TARGET/var/log/telaris" \
 	"$TARGET/var/lib/telaris/jobs" "$TARGET/run/telaris" "$TARGET/media/cdrom"
 chmod 700 "$TARGET/root/.ssh"
 touch "$TARGET/etc/telaris/authorized_keys"
+chmod 755 "$TARGET/etc/telaris"
 chmod 600 "$TARGET/etc/telaris/authorized_keys"
 
 # The distcc package creates its unprivileged user in a .pre-install script,
