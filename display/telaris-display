@@ -1,9 +1,5 @@
 #!/bin/sh
 # telaris-display — node-side wrapper around telaris-display-recv.
-#
-# Reads the display server from /etc/telaris/telaris.conf and starts the
-# receiver on the bare console (SDL KMSDRM) unless a graphical session is
-# already present (handy for testing on a desktop).
 CONF=/etc/telaris/telaris.conf
 [ -f "$CONF" ] && . "$CONF"
 
@@ -16,6 +12,9 @@ if [ -z "$HOST" ]; then
 fi
 
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
+	if [ -e /dev/fb0 ]; then
+		exec /usr/local/bin/telaris-display-recv --host "$HOST" --port "$PORT" --fbdev /dev/fb0 "$@"
+	fi
 	SDL_VIDEODRIVER=kmsdrm
 	export SDL_VIDEODRIVER
 fi
