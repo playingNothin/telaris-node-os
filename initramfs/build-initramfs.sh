@@ -34,6 +34,15 @@ chmod 0755 "$STAGE/bin/busybox"
 	ln -sf /bin/busybox "$STAGE/bin/$applet"
 done
 
+# Firmware for drivers built into the kernel (r8169 needs rtl_nic/*.fw at
+# probe time; i915 needs its DMC/GuC firmware).  Without it the NIC is dead.
+for fw in rtl_nic i915; do
+	if [ -d "$BUILD/rootfs/lib/firmware/$fw" ]; then
+		mkdir -p "$STAGE/lib/firmware/$fw"
+		cp -a "$BUILD/rootfs/lib/firmware/$fw/." "$STAGE/lib/firmware/$fw/"
+	fi
+done
+
 install -m 0755 "$REPO/initramfs/init" "$STAGE/init"
 echo "Telaris Node OS $(cat "$REPO/VERSION")" > "$STAGE/etc/telaris-release"
 

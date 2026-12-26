@@ -1,4 +1,18 @@
-# Telaris Node OS v0.1.0-alpha — experimental
+# Telaris Node OS v0.1.1-alpha — experimental
+
+## Mudanças desde 0.1.0-alpha
+
+- **Firmware Realtek (r8169) e Intel i915** incluídos no rootfs e no initramfs
+  (`linux-firmware-rtl_nic`, `linux-firmware-i915`) — resolve o erro
+  `Unable to load firmware rtl_nic/rtl8168f-1.fw (-2)` que deixava a Ethernet
+  do LG sem funcionar.
+- **Configuração do master embutida** no sistema live: chave SSH pública do
+  master em `/etc/telaris/authorized_keys` e
+  `TELARIS_DISPLAY_HOST="192.168.0.25"` em `/etc/telaris/telaris.conf`.
+- **Modo portátil**: o instalador não abre mais automaticamente no tty1 do
+  live; apenas mostra uma dica (instalar continua sendo `telaris-install`).
+- **avahi/mDNS** no nó (hostname `telaris-node` → `telaris-node.local`),
+  com `dbus` habilitado.
 
 **Sistema operacional leve para o LG 22V240 All-in-One**: monitor estendido
 real do Linux Mint + nó de computação na rede local, com Linux próprio
@@ -12,7 +26,7 @@ real do Linux Mint + nó de computação na rede local, com Linux próprio
 
 | Arquivo | Descrição |
 |---|---|
-| `telaris-node-os-0.1.0-alpha-x86_64.iso` | ISO híbrida (BIOS + UEFI): live + instalador |
+| `telaris-node-os-0.1.1-alpha-x86_64.iso` | ISO híbrida (BIOS + UEFI): live + instalador |
 | `SHA256SUMS` | Checksums SHA-256 dos artefatos |
 | `build/out/kernel/bzImage` (artifact) | Kernel Linux 6.12.123 LTS monolítico |
 | `build/out/initramfs-linux.img` (artifact) | Initramfs BusyBox (~640 KB) |
@@ -73,7 +87,7 @@ sha256sum -c SHA256SUMS
 ## Instalação rápida
 
 1. Grave a ISO em um pendrive:
-   `sudo dd if=telaris-node-os-0.1.0-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync`
+   `sudo dd if=telaris-node-os-0.1.1-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync`
 2. Boot no LG pelo pendrive (F10/F12; Secure Boot desligado).
 3. No console live: `telaris-install` (escolhe o disco, confirma, instala).
 4. Reinicie, conecte o master e ative o display:
