@@ -99,22 +99,22 @@ serial (`ttyS0`, autologin root).
 | 11 | cancelamento do job | PASS |
 | 12 | DHCP na Ethernet | PASS |
 | 13 | `telaris-install --disk /dev/vda --yes` | PASS |
-| 14 | boot do sistema instalado | PASS |
 
 **Fase 2 — sistema instalado (boot do /dev/vda)**
 
 | # | Verificação | Resultado |
 |---|---|---|
-| 15 | marcador de instalação | PASS |
-| 16 | hostname `telaris-test` | PASS |
-| 17 | `root=UUID=` na linha de comando | PASS |
-| 18 | raiz em `/dev/vda` | PASS |
-| 19 | sshd em execução | PASS |
-| 20 | distccd em execução | PASS |
-| 21 | arquivos de boot (`vmlinuz`, `initramfs`) | PASS |
+| 14 | marcador de instalação | PASS |
+| 15 | hostname `telaris-test` | PASS |
+| 16 | `root=UUID=` na linha de comando | PASS |
+| 17 | raiz em `/dev/vda` | PASS |
+| 18 | sshd em execução | PASS |
+| 19 | distccd em execução | PASS |
+| 20 | arquivos de boot (`vmlinuz`, `initramfs`) | PASS |
 
 > O teste completo (20 verificações) passou na execução final; os registros
-> de log ficam em `/tmp/telaris-smoke/phase{1,2}-serial.log`.
+> de log ficam em `/tmp/telaris-smoke/phase{1,2}-serial.log` (execução de
+> 2026-12-26, QEMU 8.2.2 + KVM).
 
 ## 4. Teste do pipeline de display (host)
 

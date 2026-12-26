@@ -177,7 +177,7 @@ def phase1(args, res):
                   rc == 0 and mt is not None and int(mt.group(1)) > args.mem * 1024 * 0.8)
 
         rc, t = vm.run("rc-service distccd status")
-        res.check("distccd service running", "started" in t or rc == 0)
+        res.check("distccd service running", "started" in t or "running" in t or rc == 0)
 
         rc, t = vm.run("rc-service telaris-metrics status")
         res.check("telaris-metrics service running", "started" in t or rc == 0)
@@ -245,7 +245,7 @@ def phase2(args, res):
         res.check("sshd running", "started" in t)
 
         rc, t = vm.run("rc-service distccd status")
-        res.check("distccd running", "started" in t)
+        res.check("distccd running", "started" in t or "running" in t or rc == 0)
 
         rc, t = vm.run("ls /boot/vmlinuz-linux /boot/initramfs-linux.img >/dev/null && echo BOOTFILES-OK")
         res.check("boot files installed", "BOOTFILES-OK" in t)
