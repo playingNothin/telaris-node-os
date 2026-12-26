@@ -10,7 +10,9 @@
 |---|---|
 | Build reproduzível (kernel, initramfs, rootfs, ISO) | ✅ concluído |
 | Checks estáticos (`tests/check-scripts.sh`) | ✅ todos passam |
-| Smoke test em QEMU — live ISO + instalação + boot do disco | ✅ 20/20 (ver §3) |
+| Smoke test em QEMU — live ISO + instalação + boot do disco (BIOS) | ✅ 20/20 (ver §3) |
+| Teste UEFI em QEMU (OVMF) — live, instalação e boot do disco | ✅ 5/5 (`tests/qemu-uefi.py`) |
+| Boot no estilo USB (ISO gravada como disco, layout do `dd`) | ✅ validado em QEMU |
 | Pipeline de display (master: Xvfb+ffmpeg; receptor C/SDL2) | ✅ testado no host (`Xvfb` + `x11grab` → receptor → 20 quadros decodificados) |
 | Validação física no LG 22V240 | ❌ **não realizada** (equipamento não disponível nesta fase) |
 | VA-API (decodificação acelerada) | ⚠️ construído (drivers no rootfs); receptor usa decodificação em software |
@@ -116,6 +118,23 @@ serial (`ttyS0`, autologin root).
 > de log ficam em `/tmp/telaris-smoke/phase{1,2}-serial.log` (execução de
 > 2026-12-26, QEMU 8.2.2 + KVM).
 
+### 3.1 UEFI (OVMF) — `tests/qemu-uefi.py`
+
+| # | Verificação | Resultado |
+|---|---|---|
+| 1 | sistema live em modo UEFI (`/sys/firmware/efi`) | PASS |
+| 2 | `telaris-install` em UEFI (inclui `grub-install x86_64-efi`) | PASS |
+| 3 | disco instalado inicia sob UEFI | PASS |
+| 4 | sistema instalado em modo UEFI | PASS |
+| 5 | `EFI/BOOT/BOOTX64.EFI` (caminho removível) presente | PASS |
+
+### 3.2 Boot no estilo USB (ISO como disco)
+
+A ISO foi gravada como disco virtual (`-drive if=virtio`, como um pendrive
+com `dd`) e iniciada: o sistema subiu, `cat /etc/telaris/version` devolveu
+`0.1.0-alpha` e `lsblk` mostrou `vda 192.1M TELARIS_LIVE` (partições
+isohybrid `vda1..`). Esse é o mesmo layout do pendrive gravado com `dd`.
+
 ## 4. Teste do pipeline de display (host)
 
 - `Xvfb :99` (1280×720) + `ffmpeg -f x11grab … -c:v libx264 -f mpegts -listen 1 tcp://127.0.0.1:5000`
@@ -152,8 +171,9 @@ Ver `06-descoberta-hardware.md` e a lista abaixo (ordem sugerida):
   não integrado ao receptor.
 - O display é uma tela virtual independente (Xvfb :100), não um monitor
   "arrastável" no layout do X11.
-- Teste do instalador em UEFI não foi feito em VM (o QEMU do smoke test usa
-  BIOS legado); o GRUB UEFI foi instalado/pacoteado mas não exercitado.
+- O UEFI foi validado em VM (OVMF); o firmware UEFI do LG 22V240 ainda não.
+- O boot a partir de pendrive foi validado em QEMU com a ISO gravada no
+  layout do `dd` (isohybrid); falta o teste no hardware.
 
 ## 7. Como reproduzir
 

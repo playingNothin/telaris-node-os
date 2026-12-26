@@ -97,7 +97,11 @@ class VM:
             except EOFError:
                 break
             if not booted:
-                if "TELARIS: initramfs" in self.text:
+                # the initramfs prints its marker on the serial console;
+                # an installed system (no console=ttyS0) shows a login prompt
+                # or a shell prompt first.
+                if ("TELARIS: initramfs" in self.text or "login:" in self.text
+                        or "~#" in self.text):
                     booted = True
                 else:
                     continue
