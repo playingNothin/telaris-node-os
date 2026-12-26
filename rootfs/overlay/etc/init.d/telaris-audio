@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Telaris Node OS — network audio receiver
+description="Telaris audio receiver"
+
+command="/usr/local/bin/telaris-audio"
+supervisor="supervise-daemon"
+pidfile="/run/telaris-audio.pid"
+output_log="/var/log/telaris/audio.log"
+error_log="/var/log/telaris/audio.log"
+
+depend() {
+	need net
+	after telaris-tweaks
+}

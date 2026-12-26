@@ -35,6 +35,8 @@ FPS="${TELARIS_DISPLAY_FPS:-30}"
 PORT="${TELARIS_DISPLAY_PORT:-5000}"
 BITRATE="${TELARIS_DISPLAY_BITRATE:-8M}"
 ENCODER="${TELARIS_DISPLAY_ENCODER:-auto}"
+AUDIO_PORT="${TELARIS_AUDIO_PORT:-5001}"
+AUDIO="${TELARIS_AUDIO:-1}"
 SOURCE="${TELARIS_DISPLAY_SOURCE:-xvfb}"      # xvfb | native
 GRAB="${TELARIS_DISPLAY_GRAB:-}"              # native: x11grab input e.g. :0.0+1920,0
 
@@ -45,6 +47,9 @@ ENC_PID="$RUNDIR/encoder.pid"
 RUNNING="$RUNDIR/encoder.running"
 XVFB_LOG="$RUNDIR/xvfb.log"
 ENC_LOG="$RUNDIR/encoder.log"
+AUDIO_PID="$RUNDIR/audio.pid"
+AUDIO_LOG="$RUNDIR/audio.log"
+AUDIO_RUNNING="$RUNDIR/audio.running"
 
 die() { echo "telaris-display-master: $*" >&2; exit 1; }
 
@@ -120,6 +125,29 @@ start_wm() {
 	return 0
 }
 
+audio_source() {
+	local s
+	if command -v pactl >/dev/null 2>&1; then
+		s=$(pactl get-default-sink 2>/dev/null || true)
+		if [ -n "$s" ]; then echo "${s}.monitor"; return 0; fi
+		s=$(pactl list short sources 2>/dev/null | awk '$2 ~ /\.monitor$/ {print $2; exit}')
+		if [ -n "$s" ]; then echo "$s"; return 0; fi
+	fi
+	return 1
+}
+
+start_audio_loop() {
+	local src
+	src=$(audio_source) || return 0
+	: > "$AUDIO_RUNNING"
+	( while [ -f "$AUDIO_RUNNING" ]; do
+		ffmpeg -hide_banner -loglevel error -nostdin -f pulse -i "$src" \
+			-vn -c:a aac -b:a 128k -f mpegts -listen 1 "tcp://0.0.0.0:${AUDIO_PORT}" || true
+		[ -f "$AUDIO_RUNNING" ] && sleep 0.3
+	  done ) >>"$AUDIO_LOG" 2>&1 &
+	echo $! > "$AUDIO_PID"
+}
+
 cmd_start() {
 	need ffmpeg
 	mkdir -p "$RUNDIR"
@@ -148,6 +176,15 @@ cmd_start() {
 		start_encoder_loop
 		echo "encoder listening on tcp://0.0.0.0:${PORT} (${WIDTH}x${HEIGHT}@${FPS}, ${ENCODER})"
 	fi
+	if [ "$AUDIO" = "1" ]; then
+		if [ -f "$AUDIO_PID" ] && kill -0 "$(cat "$AUDIO_PID")" 2>/dev/null; then
+			echo "audio encoder is already running"
+		elif start_audio_loop; then
+			echo "audio listening on tcp://0.0.0.0:${AUDIO_PORT}"
+		else
+			echo "audio: no PulseAudio monitor source found (audio disabled)"
+		fi
+	fi
 	echo "extended display ready: DISPLAY=$DISP"
 	echo "launch applications on it with:  telaris-display-master run <command>"
 }
@@ -167,12 +204,14 @@ stop_pidfile() {
 
 cmd_stop() {
 	rm -f "$RUNNING"
+	rm -f "$AUDIO_RUNNING"
+	stop_pidfile "$AUDIO_PID"
 	stop_pidfile "$ENC_PID"
 	# the encoder loop's ffmpeg child survives killing the loop: stop any
 	# leftover ffmpeg x11grab (the grab region may have changed since it
 	# started, so match by tool, not by coordinates)
 	for _p in $(pgrep -x ffmpeg 2>/dev/null); do
-		if tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -q x11grab; then
+		if tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -qE 'x11grab|pulse'; then
 			kill -9 "$_p" 2>/dev/null || true
 		fi
 	done

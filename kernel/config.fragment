@@ -94,9 +94,16 @@ CONFIG_HWMON=y
 CONFIG_THERMAL=y
 CONFIG_ACPI_THERMAL=y
 
-# --- Appliance trims: the node has no audio and uses wired Ethernet only ---
-CONFIG_SOUND=n
-CONFIG_SND=n
+# --- Audio: the LG 22V240 has built-in speakers (HDA Intel) ---
+# SOUND/SND are re-enabled here (they were disabled in an early revision).
+CONFIG_SND_HDA_INTEL=y
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_HDA_CODEC_ANALOG=y
+CONFIG_SND_HDA_GENERIC=y
+CONFIG_SND_PCI=y
+# --- Appliance trims: the node uses Ethernet/Wi-Fi (no SHIPPED sound limits) ---
+CONFIG_SOUND=y
+CONFIG_SND=y
 CONFIG_WLAN=n
 CONFIG_CFG80211=n
 CONFIG_MAC80211=n

@@ -1,0 +1,15 @@
+#!/bin/sh
+# telaris-audio — receive the audio stream from the master and play it on
+# the node's built-in speakers (ALSA).
+CONF=/etc/telaris/telaris.conf
+[ -f "$CONF" ] && . "$CONF"
+
+HOST="${TELARIS_DISPLAY_HOST:-}"
+PORT="${TELARIS_AUDIO_PORT:-5001}"
+[ -n "$HOST" ] || exit 0
+
+while :; do
+	ffmpeg -hide_banner -loglevel error -nostdin -i "tcp://$HOST:$PORT" \
+		-vn -f alsa default
+	sleep 1
+done
