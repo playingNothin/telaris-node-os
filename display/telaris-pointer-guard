@@ -1,37 +1,51 @@
 #!/usr/bin/env python3
-"""telaris-pointer-guard — when no Telaris receiver is connected, keep the
-pointer on the primary monitor so it can't get lost in the invisible
-virtual area (evdi output) of the extended desktop."""
+"""telaris-pointer-guard — toggles the evdi virtual output depending on
+whether the Telaris node (LG) is reachable.
+
+When the LG is reachable the virtual monitor (DVI-I-1-1) is enabled to the
+right of the primary monitor; when it is not, the virtual output is turned
+off so the pointer cannot wander into an invisible area (no softlock)."""
 import subprocess
 import time
 
-from Xlib import display
+NODE = "192.168.0.125"
+OUT = "DVI-I-1-1"
+PRIMARY = "HDMI-0"
 
-PRIMARY_W = 1920  # primary monitor is 0..1920; the virtual monitor is at x >= 1920
+
+def sh(*args):
+    return subprocess.run(args, capture_output=True, text=True)
 
 
-def receiver_connected():
-    try:
-        out = subprocess.run(["ss", "-Htn", "state", "established", "( sport = :5000 )"],
-                             capture_output=True, text=True, timeout=2).stdout
-        return bool(out.strip())
-    except Exception:
-        return True  # unknown state: don't touch the pointer
+def reachable():
+    return sh("ping", "-c", "1", "-W", "1", NODE).returncode == 0
+
+
+def monitor_on():
+    return OUT in sh("xrandr", "--listmonitors").stdout
+
+
+def enable():
+    sh("xrandr", "--addmode", OUT, "1920x1080")
+    sh("xrandr", "--output", OUT, "--mode", "1920x1080", "--right-of", PRIMARY)
+
+
+def disable():
+    sh("xrandr", "--output", OUT, "--off")
 
 
 def main():
-    d = display.Display(":0")
-    root = d.screen().root
     while True:
         try:
-            if not receiver_connected():
-                q = root.query_pointer()
-                if q.root_x >= PRIMARY_W:
-                    root.warp_pointer(PRIMARY_W - 10, q.root_y)
-                    d.sync()
+            on = monitor_on()
+            if reachable():
+                if not on:
+                    enable()
+            elif on:
+                disable()
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(2)
 
 
 if __name__ == "__main__":
