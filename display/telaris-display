@@ -13,6 +13,15 @@ fi
 
 if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
 	if [ -e /dev/fb0 ]; then
+		# stop the text console from drawing (cursor blink, kernel printk)
+		# over the fbdev video output
+		[ -w /sys/class/graphics/fbcon/cursor_blink ] && echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null
+		for d in /sys/class/vtconsole/vtcon*; do
+			case "$(cat "$d/name" 2>/dev/null)" in
+			*"frame buffer"*) echo 0 > "$d/bind" 2>/dev/null ;;
+			esac
+		done
+		echo 1 > /proc/sys/kernel/printk 2>/dev/null
 		exec /usr/local/bin/telaris-display-recv --host "$HOST" --port "$PORT" --fbdev /dev/fb0 "$@"
 	fi
 	SDL_VIDEODRIVER=kmsdrm
