@@ -65,6 +65,11 @@ gcc $CFLAGS -o "$TARGET/usr/local/bin/telaris-display-recv" \
 	$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale sdl2)
 strip "$TARGET/usr/local/bin/telaris-display-recv" 2>/dev/null || true
 
+# Optional: Wi-Fi PSK baked at build time via env var (never committed to git).
+if [ -n "${TELARIS_WIFI_PSK:-}" ]; then
+	sed -i "s|^TELARIS_WIFI_PSK=.*|TELARIS_WIFI_PSK=\"${TELARIS_WIFI_PSK}\"|" "$TARGET/etc/telaris/telaris.conf"
+fi
+
 echo "$VERSION" > "$TARGET/etc/telaris/version"
 mkdir -p "$TARGET/root/.ssh" "$TARGET/etc/telaris" "$TARGET/var/log/telaris" \
 	"$TARGET/var/lib/telaris/jobs" "$TARGET/run/telaris" "$TARGET/media/cdrom"
