@@ -168,8 +168,14 @@ stop_pidfile() {
 cmd_stop() {
 	rm -f "$RUNNING"
 	stop_pidfile "$ENC_PID"
-	# the encoder loop's ffmpeg child survives killing the loop: stop it too
-	pkill -f "ffmpeg .*x11grab.*${GRAB:-$DISP}" 2>/dev/null || true
+	# the encoder loop's ffmpeg child survives killing the loop: stop any
+	# leftover ffmpeg x11grab (the grab region may have changed since it
+	# started, so match by tool, not by coordinates)
+	for _p in $(pgrep -x ffmpeg 2>/dev/null); do
+		if tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null | grep -q x11grab; then
+			kill -9 "$_p" 2>/dev/null || true
+		fi
+	done
 	stop_pidfile "$WM_PID"
 	stop_pidfile "$XVFB_PID"
 	echo "telaris display stopped"
