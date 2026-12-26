@@ -14,7 +14,12 @@ start() {
 	. /etc/telaris/telaris.conf 2>/dev/null || true
 	SSID="${TELARIS_WIFI_SSID:-}"
 	PSK="${TELARIS_WIFI_PSK:-}"
+	[ -z "$PSK" ] && [ -f /etc/telaris/wifi.psk ] && PSK="$(cat /etc/telaris/wifi.psk 2>/dev/null)"
 	[ -n "$SSID" ] || { einfo "no Wi-Fi SSID configured — skipped"; return 0; }
+	if [ -z "$PSK" ]; then
+		ewarn "no Wi-Fi password yet (will prompt on tty1 at login)"
+		return 0
+	fi
 
 	# If the wired interface already has an address, don't touch Wi-Fi.
 	if ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
