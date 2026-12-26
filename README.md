@@ -13,7 +13,7 @@ O LG inicia direto no seu próprio kernel + initramfs + userspace mínimo
 com SSH, serviços de métricas, receptor de vídeo e worker de compilação
 iniciados automaticamente desde o boot.
 
-> **Status: 0.1.10-alpha (experimental / pré-release).**
+> **Status: 0.1.11-alpha (experimental / pré-release).**
 > O sistema foi construído, validado em máquina virtual (QEMU) e documentado.
 > A validação física no LG 22V240 depende do equipamento e está descrita em
 > [documentation/05-validacao-e-testes.md](documentation/05-validacao-e-testes.md).
@@ -69,9 +69,9 @@ iniciados automaticamente desde o boot.
 ## Instalação rápida
 
 ```bash
-# Na ISO (build/out/telaris-node-os-0.1.10-alpha-x86_64.iso):
+# Na ISO (build/out/telaris-node-os-0.1.11-alpha-x86_64.iso):
 # 1) gravar em um pendrive (cuidado: verifique o dispositivo!)
-sudo dd if=telaris-node-os-0.1.10-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+sudo dd if=telaris-node-os-0.1.11-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
 
 # 2) no LG, boot pela mídia; no console live:
 telaris-install            # assistente interativo (escolhe disco, confirma, instala)
