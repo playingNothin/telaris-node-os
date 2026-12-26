@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""telaris-pointer-guard — when no Telaris receiver is connected, keep the
+pointer on the primary monitor so it can't get lost in the invisible
+virtual area (evdi output) of the extended desktop."""
+import subprocess
+import time
+
+from Xlib import display
+
+PRIMARY_W = 1920  # primary monitor width; virtual output sits at x >= 1920
+
+
+def receiver_connected():
+    try:
+        out = subprocess.run(["ss", "-Htn", "state", "established", "( sport = :5000 )"],
+                             capture_output=True, text=True, timeout=2).stdout
+        return bool(out.strip())
+    except Exception:
+        return True  # unknown state: don't touch the pointer
+
+
+def main():
+    d = display.Display(":0")
+    root = d.screen().root
+    while True:
+        try:
+            if not receiver_connected():
+                q = root.query_pointer()
+                if q.root_x >= PRIMARY_W:
+                    root.warp_pointer(PRIMARY_W - 10, q.root_y)
+                    d.sync()
+        except Exception:
+            pass
+        time.sleep(0.25)
+
+
+if __name__ == "__main__":
+    main()
