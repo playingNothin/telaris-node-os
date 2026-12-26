@@ -7,7 +7,7 @@ import time
 
 from Xlib import display
 
-PRIMARY_W = 1920  # primary monitor width; virtual output sits at x >= 1920
+PRIMARY_W = 1920  # primary monitor is 0..1920; the virtual monitor is at x >= 1920
 
 
 def receiver_connected():
