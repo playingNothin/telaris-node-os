@@ -1,6 +1,6 @@
 # Telaris Node OS — Validação e testes
 
-> Versão 0.1.6-alpha. Este documento distingue claramente o que foi
+> Versão 0.1.7-alpha. Este documento distingue claramente o que foi
 > **testado e verificado**, o que foi **testado em máquina virtual**, o que foi
 > **construído mas não testado fisicamente** e o que está **não testado**.
 
@@ -132,7 +132,7 @@ serial (`ttyS0`, autologin root).
 
 A ISO foi gravada como disco virtual (`-drive if=virtio`, como um pendrive
 com `dd`) e iniciada: o sistema subiu, `cat /etc/telaris/version` devolveu
-`0.1.6-alpha` e `lsblk` mostrou `vda 192.1M TELARIS_LIVE` (partições
+`0.1.7-alpha` e `lsblk` mostrou `vda 192.1M TELARIS_LIVE` (partições
 isohybrid `vda1..`). Esse é o mesmo layout do pendrive gravado com `dd`.
 
 ## 4. Teste do pipeline de display (host)
