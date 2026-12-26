@@ -35,14 +35,18 @@ def disable():
 
 
 def main():
+    misses = 0
     while True:
         try:
             on = monitor_on()
             if reachable():
+                misses = 0
                 if not on:
                     enable()
-            elif on:
-                disable()
+            else:
+                misses += 1
+                if on and misses >= 3:   # debounce: 3 pings perdidos (~6 s)
+                    disable()
         except Exception:
             pass
         time.sleep(2)
