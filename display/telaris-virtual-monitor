@@ -1,0 +1,24 @@
+#!/bin/sh
+# telaris-virtual-monitor — enable the evdi virtual output as a native
+# extended monitor (right of the primary) in the Linux Mint X11 session.
+# Safe to run at every login (idempotent). Requires: evdi-dkms loaded
+# (modprobe evdi initial_device_count=1) and xrandr.
+set -u
+
+PROVS=$(xrandr --listproviders 2>/dev/null) || exit 0
+SINK=$(printf '%s\n' "$PROVS" | awk '/Sink Output/ {print $4; exit}')
+SRC=$(printf '%s\n' "$PROVS" | awk '/Source Output/ {print $4; exit}')
+[ -n "$SINK" ] && [ -n "$SRC" ] || exit 0
+
+xrandr --setprovideroutputsource "$SINK" "$SRC" 2>/dev/null || exit 0
+
+OUT=$(xrandr 2>/dev/null | awk '/^DVI-I-1/ {print $1; exit}')
+[ -n "$OUT" ] || exit 0
+
+PRIMARY=$(xrandr 2>/dev/null | awk '/ connected/ && !/^DVI-I-1/ {print $1; exit}')
+[ -n "$PRIMARY" ] || exit 0
+
+if ! xrandr 2>/dev/null | grep -q "^$OUT connected"; then
+	xrandr --addmode "$OUT" 1920x1080 2>/dev/null || true
+	xrandr --output "$OUT" --mode 1920x1080 --right-of "$PRIMARY" 2>/dev/null || true
+fi

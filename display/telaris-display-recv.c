@@ -31,6 +31,11 @@
 
 #include <SDL.h>
 
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+
 typedef struct {
 	const char *host;
 	int port;
@@ -39,6 +44,7 @@ typedef struct {
 	int window_h;
 	int once;
 	int stats;
+	const char *fbdev;   /* non-NULL: write frames directly to this fb device */
 } Options;
 
 static volatile sig_atomic_t g_quit = 0;
@@ -153,6 +159,12 @@ typedef struct {
 	struct SwsContext *sws;
 	uint8_t *rgb;
 	int w, h;
+	/* fbdev presentation (used when SDL/KMSDRM is unavailable) */
+	int is_fb;
+	int fb_fd;
+	uint8_t *fb_mem;
+	size_t fb_size;
+	int fb_stride;
 } Display;
 
 static int display_init(Display *d, const Options *o, int w, int h)
@@ -196,8 +208,49 @@ static int display_init(Display *d, const Options *o, int w, int h)
 	return 0;
 }
 
+static int display_init_fb(Display *d, const char *path)
+{
+	struct fb_var_screeninfo vinfo;
+	struct fb_fix_screeninfo finfo;
+
+	d->fb_fd = open(path, O_RDWR);
+	if (d->fb_fd < 0) {
+		fprintf(stderr, "telaris-display-recv: open %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	if (ioctl(d->fb_fd, FBIOGET_VSCREENINFO, &vinfo) < 0 ||
+	    ioctl(d->fb_fd, FBIOGET_FSCREENINFO, &finfo) < 0) {
+		fprintf(stderr, "telaris-display-recv: fb ioctl: %s\n", strerror(errno));
+		close(d->fb_fd);
+		return -1;
+	}
+	d->w = (int)vinfo.xres;
+	d->h = (int)vinfo.yres;
+	d->fb_stride = (int)finfo.line_length;
+	d->fb_size = (size_t)finfo.line_length * vinfo.yres;
+	d->fb_mem = mmap(NULL, d->fb_size, PROT_READ | PROT_WRITE, MAP_SHARED, d->fb_fd, 0);
+	if (d->fb_mem == MAP_FAILED) {
+		fprintf(stderr, "telaris-display-recv: mmap %s: %s\n", path, strerror(errno));
+		close(d->fb_fd);
+		return -1;
+	}
+	d->is_fb = 1;
+	d->rgb = malloc((size_t)d->w * d->h * 4);
+	if (!d->rgb)
+		return -1;
+	d->sws = sws_getContext(d->w, d->h, AV_PIX_FMT_YUV420P, d->w, d->h,
+				AV_PIX_FMT_BGRA, SWS_BILINEAR, NULL, NULL, NULL);
+	if (!d->sws)
+		return -1;
+	fprintf(stderr, "telaris-display-recv: fbdev %s %dx%d stride %d\n",
+		path, d->w, d->h, d->fb_stride);
+	return 0;
+}
+
 static void display_resize(Display *d, int w, int h)
 {
+	if (d->is_fb)
+		return; /* fbdev output is a fixed size; sws_scale adapts the frame */
 	if (w == d->w && h == d->h)
 		return;
 	SDL_DestroyTexture(d->tex);
@@ -223,6 +276,14 @@ static void display_show(Display *d, const AVFrame *frame)
 	sws_scale(d->sws, (const uint8_t *const *)frame->data, frame->linesize,
 		  0, d->h, dst, dst_ls);
 
+	if (d->is_fb) {
+		int y;
+		for (y = 0; y < d->h; y++)
+			memcpy(d->fb_mem + (size_t)y * d->fb_stride,
+			       d->rgb + (size_t)y * d->w * 4, (size_t)d->w * 4);
+		return;
+	}
+
 	SDL_UpdateTexture(d->tex, NULL, d->rgb, d->w * 4);
 	SDL_RenderClear(d->ren);
 	SDL_RenderCopy(d->ren, d->tex, NULL, NULL);
@@ -231,6 +292,12 @@ static void display_show(Display *d, const AVFrame *frame)
 
 static void display_destroy(Display *d)
 {
+	if (d->is_fb) {
+		if (d->fb_mem && d->fb_mem != MAP_FAILED)
+			munmap(d->fb_mem, d->fb_size);
+		if (d->fb_fd >= 0)
+			close(d->fb_fd);
+	}
 	if (d->sws) sws_freeContext(d->sws);
 	if (d->tex) SDL_DestroyTexture(d->tex);
 	if (d->ren) SDL_DestroyRenderer(d->ren);
@@ -265,6 +332,8 @@ static int decode_packet(AVCodecContext *dec, AVPacket *pkt, AVFrame *frame,
 static void drain_events(Display *d)
 {
 	SDL_Event ev;
+	if (d->is_fb)
+		return;
 	while (SDL_PollEvent(&ev)) {
 		if (ev.type == SDL_QUIT)
 			g_quit = 1;
@@ -358,7 +427,9 @@ int main(int argc, char **argv)
 				o.window_w = (int)strtol(argv[i], &end, 10);
 				o.window_h = (int)strtol(x + 1, NULL, 10);
 			}
-		} else if (!strcmp(argv[i], "--once"))
+		} else if (!strcmp(argv[i], "--fbdev") && i + 1 < argc)
+			o.fbdev = argv[++i];
+		else if (!strcmp(argv[i], "--once"))
 			o.once = 1;
 		else if (!strcmp(argv[i], "--stats"))
 			o.stats = 1;
@@ -387,13 +458,20 @@ int main(int argc, char **argv)
 	av_log_set_level(AV_LOG_ERROR);
 	avformat_network_init();
 
-	if (SDL_Init(SDL_INIT_VIDEO) != 0) {
-		fprintf(stderr, "telaris-display-recv: SDL init: %s\n", SDL_GetError());
-		return 1;
-	}
-	if (display_init(&d, &o, o.window_w, o.window_h) < 0) {
-		SDL_Quit();
-		return 1;
+	memset(&d, 0, sizeof(d));
+	d.fb_fd = -1;
+	if (o.fbdev) {
+		if (display_init_fb(&d, o.fbdev) < 0)
+			return 1;
+	} else {
+		if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+			fprintf(stderr, "telaris-display-recv: SDL init: %s\n", SDL_GetError());
+			return 1;
+		}
+		if (display_init(&d, &o, o.window_w, o.window_h) < 0) {
+			SDL_Quit();
+			return 1;
+		}
 	}
 
 	while (!g_quit) {
@@ -414,7 +492,8 @@ int main(int argc, char **argv)
 	}
 
 	display_destroy(&d);
-	SDL_Quit();
+	if (!o.fbdev)
+		SDL_Quit();
 	avformat_network_deinit();
 	return rc;
 }

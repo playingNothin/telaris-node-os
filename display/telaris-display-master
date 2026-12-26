@@ -35,6 +35,8 @@ FPS="${TELARIS_DISPLAY_FPS:-30}"
 PORT="${TELARIS_DISPLAY_PORT:-5000}"
 BITRATE="${TELARIS_DISPLAY_BITRATE:-8M}"
 ENCODER="${TELARIS_DISPLAY_ENCODER:-auto}"
+SOURCE="${TELARIS_DISPLAY_SOURCE:-xvfb}"      # xvfb | native
+GRAB="${TELARIS_DISPLAY_GRAB:-}"              # native: x11grab input e.g. :0.0+1920,0
 
 RUNDIR="${XDG_RUNTIME_DIR:-/tmp}/telaris-display-$USER"
 XVFB_PID="$RUNDIR/xvfb.pid"
@@ -75,8 +77,13 @@ build_ffmpeg_cmd() {
 		fi
 	fi
 
+	local input="$DISP"
+	if [ "$SOURCE" = "native" ]; then
+		[ -n "$GRAB" ] || die "TELARIS_DISPLAY_SOURCE=native requires TELARIS_DISPLAY_GRAB (e.g. :0.0+1920,0)"
+		input="$GRAB"
+	fi
 	FFMPEG_CMD=(ffmpeg -hide_banner -loglevel error -nostdin
-		-f x11grab -draw_mouse 1 -video_size "${WIDTH}x${HEIGHT}" -framerate "$FPS" -i "$DISP"
+		-f x11grab -draw_mouse 1 -video_size "${WIDTH}x${HEIGHT}" -framerate "$FPS" -i "$input"
 		"${enc[@]}" -f mpegts -listen 1 "tcp://0.0.0.0:${PORT}")
 }
 
@@ -94,6 +101,13 @@ start_encoder_loop() {
 }
 
 start_wm() {
+	# Prefer a full desktop session (panel, desktop, WM) when available:
+	# that is what makes the remote screen feel like a second monitor.
+	if command -v mate-session >/dev/null 2>&1 && [ "${TELARIS_DISPLAY_SESSION:-mate}" != "none" ]; then
+		DISPLAY="$DISP" dbus-launch --exit-with-session mate-session >/dev/null 2>&1 &
+		echo $! > "$WM_PID"
+		return 0
+	fi
 	local wm
 	for wm in openbox fluxbox icewm jwm xfwm4; do
 		if command -v "$wm" >/dev/null 2>&1; then
@@ -107,13 +121,15 @@ start_wm() {
 }
 
 cmd_start() {
-	need Xvfb
 	need ffmpeg
 	mkdir -p "$RUNDIR"
 
-	if [ -f "$XVFB_PID" ] && kill -0 "$(cat "$XVFB_PID")" 2>/dev/null; then
+	if [ "$SOURCE" = "native" ]; then
+		echo "native display source: grabbing $GRAB (no Xvfb)"
+	elif [ -f "$XVFB_PID" ] && kill -0 "$(cat "$XVFB_PID")" 2>/dev/null; then
 		echo "display $DISP is already running"
 	else
+		need Xvfb
 		Xvfb "$DISP" -screen 0 "${WIDTH}x${HEIGHT}x24" -ac -nolisten tcp \
 			>"$XVFB_LOG" 2>&1 &
 		echo $! > "$XVFB_PID"
@@ -159,6 +175,10 @@ cmd_stop() {
 
 cmd_status() {
 	local x=stopped e=stopped
+	if [ "$SOURCE" = "native" ]; then
+		echo "source: native ($GRAB)  encoder: $([ -f "$ENC_PID" ] && kill -0 "$(cat "$ENC_PID" 2>/dev/null)" 2>/dev/null && echo running || echo stopped)  stream: tcp://0.0.0.0:${PORT}  ${WIDTH}x${HEIGHT}@${FPS}"
+		return 0
+	fi
 	if [ -f "$XVFB_PID" ] && kill -0 "$(cat "$XVFB_PID")" 2>/dev/null; then x=running; fi
 	if [ -f "$ENC_PID" ] && kill -0 "$(cat "$ENC_PID")" 2>/dev/null; then e=running; fi
 	echo "display: $DISP ($x)  encoder: $e  stream: tcp://0.0.0.0:${PORT}  ${WIDTH}x${HEIGHT}@${FPS}"
