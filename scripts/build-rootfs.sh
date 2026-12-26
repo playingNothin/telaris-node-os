@@ -78,7 +78,8 @@ echo ">> [rootfs] enabling services"
 # rc-update needs a working /proc inside the target for some scripts
 for spec in "sshd default" "networking boot" "telaris-tweaks boot" \
 	    "telaris-metrics default" "telaris-display default" "distccd default" \
-	    "dbus default" "avahi-daemon default"; do
+	    "dbus default" "avahi-daemon default" "syslog default" \
+	    "telaris-diag default"; do
 	set -- $spec
 	if [ -x "$TARGET/etc/init.d/$1" ]; then
 		chroot "$TARGET" rc-update add "$1" "$2" >/dev/null 2>&1 || \

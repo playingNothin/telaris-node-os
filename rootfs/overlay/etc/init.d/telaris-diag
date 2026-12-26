@@ -1,0 +1,36 @@
+#!/sbin/openrc-run
+# Telaris Node OS — post-network diagnostics.
+# Writes interface state (and a manual DHCP retry if no address was
+# obtained) to /var/log/telaris/diag.log, which persists when the
+# TELARIS_PERSIST partition is present.
+description="Telaris network diagnostics"
+
+depend() {
+	after networking telaris-tweaks
+	use net
+}
+
+start() {
+	mkdir -p /var/log/telaris
+	{
+		echo "=== telaris-diag $(date '+%Y-%m-%d %H:%M:%S') ==="
+		echo "--- ip -o link"
+		ip -o link 2>&1
+		echo "--- ip -4 addr (global)"
+		ip -4 addr show scope global 2>&1
+		echo "--- ip route"
+		ip route 2>&1
+		for i in /sys/class/net/*; do
+			echo "--- $i: operstate=$(cat "$i/operstate" 2>/dev/null) carrier=$(cat "$i/carrier" 2>/dev/null) speed=$(cat "$i/speed" 2>/dev/null)"
+		done
+		echo "--- networking status: $(rc-service networking status 2>&1 | head -1)"
+		echo "--- dmesg (net)"
+		dmesg 2>/dev/null | grep -iE 'r8169|eth|enp|link|carrier' | tail -15
+		if ! ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
+			echo "--- no global IP: retrying DHCP manually (udhcpc -i eth0 -n -q -t 5)"
+			udhcpc -i eth0 -n -q -t 5 2>&1 || true
+			echo "--- after retry:"
+			ip -4 addr show scope global 2>&1
+		fi
+	} >> /var/log/telaris/diag.log 2>&1
+}
