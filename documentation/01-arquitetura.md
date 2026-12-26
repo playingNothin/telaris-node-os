@@ -1,6 +1,6 @@
 # Telaris Node OS — Arquitetura técnica
 
-> Versão 0.1.3-alpha · alvo: LG 22V240 All-in-One (2016) · master: Linux Mint
+> Versão 0.1.4-alpha · alvo: LG 22V240 All-in-One (2016) · master: Linux Mint
 
 Este documento descreve as decisões de arquitetura do Telaris Node OS, o que
 foi avaliado, o que foi escolhido e por quê.
@@ -181,7 +181,7 @@ usa componentes maduros, é leve no nó (sem servidor gráfico) e é um
 - `.github/workflows/build.yml`: checks estáticos → build completo →
   checksums → smoke test em QEMU (live + instalado) → artefatos → release
   (em tag `v*`, pré-release).
-- Versão: `VERSION` (semver, atualmente `0.1.3-alpha`).
+- Versão: `VERSION` (semver, atualmente `0.1.4-alpha`).
 
 ## 4. Fluxo de boot (instalado)
 
