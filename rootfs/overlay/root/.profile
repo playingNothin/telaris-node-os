@@ -16,6 +16,13 @@ fi
 if [ -f /run/telaris-live-source ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
 	. /etc/telaris/telaris.conf 2>/dev/null
 	if [ -n "${TELARIS_WIFI_SSID:-}" ] && [ ! -s /etc/telaris/wifi.psk ] && [ -z "${TELARIS_WIFI_PSK:-}" ]; then
+		# the display service unbound the fbcon (black tty): rebind it so
+		# the prompt is visible
+		for d in /sys/class/vtconsole/vtcon*; do
+			case "$(cat "$d/name" 2>/dev/null)" in
+			*"frame buffer"*) echo 1 > "$d/bind" 2>/dev/null ;;
+			esac
+		done
 		printf 'Senha do Wi-Fi "%s" (deixe vazio p/ pular): ' "$TELARIS_WIFI_SSID"
 		IFS= read -r _psk
 		if [ -n "$_psk" ]; then
