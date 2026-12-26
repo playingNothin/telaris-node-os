@@ -1,3 +1,17 @@
+# Telaris Node OS v0.1.2-alpha — experimental
+
+## Mudanças desde 0.1.2-alpha
+
+- **Kernel: suporte a firmware comprimido** — `CONFIG_FW_LOADER_COMPRESS`,
+  `_ZSTD` e `_XZ`. Os pacotes `linux-firmware-*` do Alpine distribuem os
+  arquivos como `.fw.zst`; sem isso o kernel não achava o
+  `rtl8168f-1.fw` e a Ethernet do LG ficava sem firmware.
+- **Persistência opcional no pendrive** — partição `TELARIS_PERSIST` (ext4)
+  é detectada pelo initramfs e usada como overlay persistente (configurações
+  e logs sobrevivem ao reboot).
+- **Log de boot** em `/var/log/telaris/dmesg-boot.log` (persistido quando
+  `TELARIS_PERSIST` existe).
+
 # Telaris Node OS v0.1.1-alpha — experimental
 
 ## Mudanças desde 0.1.0-alpha
@@ -26,7 +40,7 @@ real do Linux Mint + nó de computação na rede local, com Linux próprio
 
 | Arquivo | Descrição |
 |---|---|
-| `telaris-node-os-0.1.1-alpha-x86_64.iso` | ISO híbrida (BIOS + UEFI): live + instalador |
+| `telaris-node-os-0.1.2-alpha-x86_64.iso` | ISO híbrida (BIOS + UEFI): live + instalador |
 | `SHA256SUMS` | Checksums SHA-256 dos artefatos |
 | `build/out/kernel/bzImage` (artifact) | Kernel Linux 6.12.123 LTS monolítico |
 | `build/out/initramfs-linux.img` (artifact) | Initramfs BusyBox (~640 KB) |
@@ -87,7 +101,7 @@ sha256sum -c SHA256SUMS
 ## Instalação rápida
 
 1. Grave a ISO em um pendrive:
-   `sudo dd if=telaris-node-os-0.1.1-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync`
+   `sudo dd if=telaris-node-os-0.1.2-alpha-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync`
 2. Boot no LG pelo pendrive (F10/F12; Secure Boot desligado).
 3. No console live: `telaris-install` (escolhe o disco, confirma, instala).
 4. Reinicie, conecte o master e ative o display:

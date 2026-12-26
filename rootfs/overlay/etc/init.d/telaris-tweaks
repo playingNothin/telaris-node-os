@@ -15,6 +15,10 @@ start() {
 	ebegin "Telaris node tweaks"
 	mkdir -p /run/telaris /var/log/telaris /var/lib/telaris/jobs
 
+	# Boot log for hardware diagnosis.  Persists when the live stick has a
+	# TELARIS_PERSIST partition (/var/log is on the overlay).
+	dmesg > /var/log/telaris/dmesg-boot.log 2>/dev/null || true
+
 	# cgroup v2 (the initramfs already mounts it; keep this idempotent for
 	# boots that bypass this initramfs).
 	if [ -d /sys/fs/cgroup ] && ! mountpoint -q /sys/fs/cgroup 2>/dev/null; then

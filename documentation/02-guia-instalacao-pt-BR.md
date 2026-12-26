@@ -1,6 +1,6 @@
 # Telaris Node OS — Guia de instalação (Português do Brasil)
 
-> **Versão:** 0.1.1-alpha (experimental / pré-release)
+> **Versão:** 0.1.2-alpha (experimental / pré-release)
 > **Alvo:** LG 22V240 All-in-One (2016) — PC com Linux Mint como *master*
 > **O que você vai obter:** o LG inicia no seu próprio Linux dedicado e passa
 > a funcionar como **monitor estendido** do Linux Mint **e** como **nó de
@@ -67,11 +67,11 @@ Tudo está na página de releases do projeto:
 
 <https://github.com/playingNothin/telaris-node-os/releases>
 
-Baixe (versão `0.1.1-alpha`):
+Baixe (versão `0.1.2-alpha`):
 
 | Arquivo | Para que serve |
 |---|---|
-| `telaris-node-os-0.1.1-alpha-x86_64.iso` | Imagem bootável (live + instalador) |
+| `telaris-node-os-0.1.2-alpha-x86_64.iso` | Imagem bootável (live + instalador) |
 | `SHA256SUMS` | Verificação de integridade |
 | `telaris-node` | CLI de controle (roda no master) |
 | `telaris-display-master` | Script do display (roda no master) |
@@ -146,7 +146,7 @@ sudo umount /dev/sdb?*     # ajuste o número do dispositivo
 **4.2. Grave a ISO** (troque `sdX` pelo dispositivo do **pendrive**):
 
 ```bash
-sudo dd if=~/Downloads/telaris-node-os-0.1.1-alpha-x86_64.iso \
+sudo dd if=~/Downloads/telaris-node-os-0.1.2-alpha-x86_64.iso \
         of=/dev/sdX bs=4M status=progress conv=fsync
 sync
 ```
@@ -200,6 +200,23 @@ lsblk -o NAME,LABEL | grep TELARIS
    login automático do root e uma mensagem do instalador.
 4. Se você conectou um cabo de rede com DHCP, o endereço IP aparece em
    `telaris-info` (digite no console).
+
+### 6.1. Modo portátil com persistência (opcional)
+
+O pendrive pode ser usado como **sistema portátil** (sem instalar em disco).
+Por padrão o sistema live roda em RAM (as alterações se perdem no reboot).
+Para persistir alterações e logs, crie no pendrive uma partição ext4 com o
+rótulo `TELARIS_PERSIST` (por exemplo, com o GParted ou `parted`):
+
+```bash
+# ATENÇÃO: substitua sdX pelo pendrive e escolha uma região livre do disco
+sudo parted /dev/sdX mkpart persistencia ext4 1GiB 100%
+sudo mkfs.ext4 -L TELARIS_PERSIST /dev/sdX5
+```
+
+No boot seguinte o initramfs detecta a partição, usa-a como camada
+persistente (overlay) e grava os logs do boot em
+`/var/log/telaris/dmesg-boot.log` e `/var/log/messages`.
 
 > **Este é o teste não destrutivo.** Ao ficar no modo live, nada é gravado
 > no disco: você pode abrir o console, testar rede, ver o hardware, etc.

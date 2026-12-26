@@ -143,11 +143,39 @@ if [ "$LIVE" = 1 ]; then
 		mount -t squashfs -o ro /mnt/cd/live/rootfs.squashfs /live/ro
 	}
 
-	mkdir -p /live/rw/upper /live/rw/work
-	mount -t tmpfs -o mode=0755,size=70% tmpfs /live/rw || emergency_shell "cannot create the live overlay"
-	mkdir -p /live/rw/upper /live/rw/work
+	# Persistent overlay (optional): a partition labelled TELARIS_PERSIST
+	# (ext4, e.g. the rest of the USB stick) keeps changes and logs across
+	# reboots.  Without it the overlay lives in RAM (tmpfs).
+	PERSIST_DEV=""
+	tries=0
+	while [ $tries -lt 20 ]; do
+		PERSIST_DEV=$(findfs LABEL=TELARIS_PERSIST 2>/dev/null)
+		[ -n "$PERSIST_DEV" ] && break
+		sleep 0.25
+		tries=$((tries + 1))
+	done
+
+	UPPER=""
+	WORK=""
+	if [ -n "$PERSIST_DEV" ]; then
+		mkdir -p /live/persist
+		if mount -t ext4 -o rw "$PERSIST_DEV" /live/persist 2>/dev/null; then
+			mkdir -p /live/persist/upper /live/persist/work
+			UPPER=/live/persist/upper
+			WORK=/live/persist/work
+			say "persistence enabled: $PERSIST_DEV"
+		fi
+	fi
+	if [ -z "$UPPER" ]; then
+		mkdir -p /live/rw
+		mount -t tmpfs -o mode=0755,size=70% tmpfs /live/rw || emergency_shell "cannot create the live overlay"
+		mkdir -p /live/rw/upper /live/rw/work
+		UPPER=/live/rw/upper
+		WORK=/live/rw/work
+	fi
+
 	mount -t overlay overlay \
-		-o lowerdir=/live/ro,upperdir=/live/rw/upper,workdir=/live/rw/work \
+		-o lowerdir=/live/ro,upperdir=$UPPER,workdir=$WORK \
 		/newroot || emergency_shell "cannot mount the live overlay"
 
 	# Keep the ISO reachable from the live system (installer needs its kernel
