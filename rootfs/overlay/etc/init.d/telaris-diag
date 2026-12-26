@@ -27,10 +27,20 @@ start() {
 		echo "--- dmesg (net)"
 		dmesg 2>/dev/null | grep -iE 'r8169|eth|enp|link|carrier' | tail -15
 		if ! ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
-			echo "--- no global IP: retrying DHCP manually (udhcpc -i eth0 -n -q -t 5)"
+			echo "--- no global IP: ethtool eth0"
+			ethtool eth0 2>&1 | head -40
+			echo "--- trying EEE off + forced 100M full duplex"
+			ethtool --set-eee eth0 eee off 2>&1 || true
+			ethtool -s eth0 speed 100 duplex full autoneg off 2>&1 || true
+			sleep 3
+			echo "carrier after forced 100M: $(cat /sys/class/net/eth0/carrier 2>/dev/null)"
+			echo "--- retrying DHCP (udhcpc -i eth0 -n -q -t 5)"
 			udhcpc -i eth0 -n -q -t 5 2>&1 || true
-			echo "--- after retry:"
 			ip -4 addr show scope global 2>&1
+			if ! ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
+				echo "--- restoring autoneg"
+				ethtool -s eth0 autoneg on 2>&1 || true
+			fi
 		fi
 	} >> /var/log/telaris/diag.log 2>&1
 }

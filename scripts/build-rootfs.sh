@@ -29,7 +29,7 @@ apk --root "$TARGET" --initdb --no-cache --scripts=no add \
 	libva-intel-driver intel-media-driver mesa-gbm \
 	e2fsprogs util-linux parted dosfstools \
 	grub grub-efi grub-bios \
-	rsync curl ca-certificates ifupdown-ng iproute2 pciutils tzdata shadow \
+	rsync curl ca-certificates ifupdown-ng iproute2 pciutils tzdata shadow ethtool \
 	linux-firmware-rtl_nic linux-firmware-i915 \
 	avahi avahi-openrc dbus dbus-openrc \
 	|| echo "note: apk reported non-fatal warnings (owner preservation in userns)"
