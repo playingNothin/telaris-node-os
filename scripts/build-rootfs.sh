@@ -53,6 +53,11 @@ fi
 echo ">> [rootfs] copying overlay"
 cp -a "$REPO/rootfs/overlay/." "$TARGET/"
 
+# cp -a from the repo carries our umask-created 775 directory modes over
+# Alpine's (e.g. /etc, /root).  sshd StrictModes refuses group-writable
+# directories, so strip group/other write from every directory.
+find "$TARGET" -type d -exec chmod go-w {} +
+
 install -m 0755 "$REPO/compute/telaris-job" "$TARGET/usr/local/bin/telaris-job"
 install -m 0755 "$REPO/display/telaris-display" "$TARGET/usr/local/bin/telaris-display"
 install -m 0755 "$REPO/installer/telaris-install" "$TARGET/usr/local/bin/telaris-install"
