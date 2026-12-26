@@ -1,0 +1,68 @@
+#!/sbin/openrc-run
+# Telaris Node OS — Wi-Fi fallback.
+# The LG 22V240's Ethernet port does not negotiate link, so when no wired
+# address was obtained this service connects the Wi-Fi NIC to the configured
+# SSID (TELARIS_WIFI_SSID / TELARIS_WIFI_PSK in /etc/telaris/telaris.conf).
+description="Telaris Wi-Fi fallback"
+
+depend() {
+	after networking telaris-tweaks
+	use net
+}
+
+start() {
+	. /etc/telaris/telaris.conf 2>/dev/null || true
+	SSID="${TELARIS_WIFI_SSID:-}"
+	PSK="${TELARIS_WIFI_PSK:-}"
+	[ -n "$SSID" ] || { einfo "no Wi-Fi SSID configured — skipped"; return 0; }
+
+	# If the wired interface already has an address, don't touch Wi-Fi.
+	if ip -4 addr show scope global 2>/dev/null | grep -q 'inet '; then
+		einfo "already online via Ethernet — Wi-Fi skipped"
+		return 0
+	fi
+
+	IFACE=""
+	for i in /sys/class/net/wlan*; do
+		[ -e "$i" ] || continue
+		IFACE="${i##*/}"
+		break
+	done
+	if [ -z "$IFACE" ]; then
+		ewarn "no wlan interface found (Wi-Fi driver/firmware missing?)"
+		return 0
+	fi
+
+	mkdir -p /etc/wpa_supplicant /run/wpa_supplicant
+	cat > /etc/wpa_supplicant/wpa_supplicant.conf <<EOF
+ctrl_interface=/run/wpa_supplicant
+update_config=0
+network={
+	ssid="$SSID"
+	psk="$PSK"
+	key_mgmt=WPA-PSK
+}
+EOF
+
+	ebegin "Connecting Wi-Fi $IFACE to '$SSID'"
+	ip link set "$IFACE" up
+	wpa_supplicant -B -i "$IFACE" -c /etc/wpa_supplicant/wpa_supplicant.conf -D nl80211,wext \
+		-P /run/wpa_supplicant.pid 2>/var/log/telaris/wifi.log
+
+	i=0
+	while [ "$i" -lt 30 ]; do
+		if iw dev "$IFACE" link 2>/dev/null | grep -q "Connected to"; then
+			break
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+
+	udhcpc -i "$IFACE" -n -q -t 10 2>>/var/log/telaris/wifi.log
+	ip -4 addr show scope global
+	eend 0
+}
+
+stop() {
+	start-stop-daemon --stop --quiet --pidfile /run/wpa_supplicant.pid 2>/dev/null || true
+}

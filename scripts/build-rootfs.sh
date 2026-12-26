@@ -30,6 +30,9 @@ apk --root "$TARGET" --initdb --no-cache --scripts=no add \
 	e2fsprogs util-linux parted dosfstools \
 	grub grub-efi grub-bios \
 	rsync curl ca-certificates ifupdown-ng iproute2 pciutils tzdata shadow ethtool \
+	wpa_supplicant wpa_supplicant-openrc iw \
+	linux-firmware-intel linux-firmware-rtlwifi linux-firmware-rtw88 \
+	linux-firmware-ath10k linux-firmware-brcm \
 	linux-firmware-rtl_nic linux-firmware-i915 \
 	avahi avahi-openrc dbus dbus-openrc \
 	|| echo "note: apk reported non-fatal warnings (owner preservation in userns)"
@@ -79,7 +82,7 @@ echo ">> [rootfs] enabling services"
 for spec in "sshd default" "networking boot" "telaris-tweaks boot" \
 	    "telaris-metrics default" "telaris-display default" "distccd default" \
 	    "dbus default" "avahi-daemon default" "syslog default" \
-	    "telaris-diag default"; do
+	    "telaris-diag default" "telaris-wifi default"; do
 	set -- $spec
 	if [ -x "$TARGET/etc/init.d/$1" ]; then
 		chroot "$TARGET" rc-update add "$1" "$2" >/dev/null 2>&1 || \
