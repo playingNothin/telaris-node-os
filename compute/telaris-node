@@ -37,7 +37,7 @@ need_host() {
 }
 
 ssh_opts() {
-	OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -p "$NODE_PORT")
+	OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p "$NODE_PORT")
 	if [ -n "$NODE_KEY" ]; then OPTS+=(-i "$NODE_KEY"); fi
 	return 0
 }
