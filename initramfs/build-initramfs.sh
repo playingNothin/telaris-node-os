@@ -43,6 +43,15 @@ for fw in rtl_nic i915; do
 	fi
 done
 
+# Intel Wi-Fi 3160 firmware: iwlwifi is built-in, so it probes before the
+# root filesystem (with its firmware) is mounted.  Must be in the initramfs.
+if [ -f "$BUILD/rootfs/lib/firmware/intel/iwlwifi/iwlwifi-3160-17.ucode.zst" ]; then
+	mkdir -p "$STAGE/lib/firmware/intel/iwlwifi"
+	cp -a "$BUILD/rootfs/lib/firmware/intel/iwlwifi/iwlwifi-3160-17.ucode.zst" \
+		"$STAGE/lib/firmware/intel/iwlwifi/"
+	cp -a "$BUILD/rootfs/lib/firmware/iwlwifi-3160-17.ucode.zst" "$STAGE/lib/firmware/"
+fi
+
 install -m 0755 "$REPO/initramfs/init" "$STAGE/init"
 echo "Telaris Node OS $(cat "$REPO/VERSION")" > "$STAGE/etc/telaris-release"
 
