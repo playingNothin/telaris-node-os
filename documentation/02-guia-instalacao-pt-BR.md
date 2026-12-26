@@ -1,6 +1,6 @@
 # Telaris Node OS — Guia de instalação (Português do Brasil)
 
-> **Versão:** 0.1.7-alpha (experimental / pré-release)
+> **Versão:** 0.1.8-alpha (experimental / pré-release)
 > **Alvo:** LG 22V240 All-in-One (2016) — PC com Linux Mint como *master*
 > **O que você vai obter:** o LG inicia no seu próprio Linux dedicado e passa
 > a funcionar como **monitor estendido** do Linux Mint **e** como **nó de
@@ -67,11 +67,11 @@ Tudo está na página de releases do projeto:
 
 <https://github.com/playingNothin/telaris-node-os/releases>
 
-Baixe (versão `0.1.7-alpha`):
+Baixe (versão `0.1.8-alpha`):
 
 | Arquivo | Para que serve |
 |---|---|
-| `telaris-node-os-0.1.7-alpha-x86_64.iso` | Imagem bootável (live + instalador) |
+| `telaris-node-os-0.1.8-alpha-x86_64.iso` | Imagem bootável (live + instalador) |
 | `SHA256SUMS` | Verificação de integridade |
 | `telaris-node` | CLI de controle (roda no master) |
 | `telaris-display-master` | Script do display (roda no master) |
@@ -146,7 +146,7 @@ sudo umount /dev/sdb?*     # ajuste o número do dispositivo
 **4.2. Grave a ISO** (troque `sdX` pelo dispositivo do **pendrive**):
 
 ```bash
-sudo dd if=~/Downloads/telaris-node-os-0.1.7-alpha-x86_64.iso \
+sudo dd if=~/Downloads/telaris-node-os-0.1.8-alpha-x86_64.iso \
         of=/dev/sdX bs=4M status=progress conv=fsync
 sync
 ```

@@ -40,7 +40,7 @@ Saída esperada (nomes em `build/out/`):
 kernel/bzImage                          ~12 MB
 initramfs-linux.img                     ~0,6 MB
 rootfs.squashfs                         ~166 MB
-telaris-node-os-0.1.7-alpha-x86_64.iso  ~190 MB
+telaris-node-os-0.1.8-alpha-x86_64.iso  ~190 MB
 telaris-node-os-...iso.sha256
 ```
 
@@ -83,7 +83,7 @@ build já faz.)
 
 A versão vem do arquivo `VERSION` (semver). Ao criar uma release:
 
-1. atualize `VERSION` (ex.: `0.1.7-alpha` → `0.2.0-alpha`);
+1. atualize `VERSION` (ex.: `0.1.8-alpha` → `0.2.0-alpha`);
 2. `git tag v0.2.0-alpha && git push --tags`;
 3. o workflow `build-and-release` compila, roda os testes e publica uma
    **pré-release** no GitHub com ISO, checksums e artefatos.
