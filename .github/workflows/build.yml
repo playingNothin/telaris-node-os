@@ -1,0 +1,65 @@
+name: build-and-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xz-utils curl cpio qemu-system-x86
+
+      - name: Static checks (syntax, required files, kernel config)
+        run: ./tests/check-scripts.sh
+
+      - name: Build kernel + rootfs + initramfs + ISO (Alpine chroot)
+        run: sudo -E ./scripts/build-all.sh
+
+      - name: Checksums
+        run: |
+          cd build/out
+          sha256sum telaris-node-os-*.iso > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: VM smoke test (QEMU, live ISO + installed disk)
+        run: sudo python3 tests/qemu-smoke.py --iso build/out/telaris-node-os-*.iso --timeout 420
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: telaris-node-os-${{ github.sha }}
+          path: |
+            build/out/telaris-node-os-*.iso
+            build/out/SHA256SUMS
+            build/out/kernel/bzImage
+            build/out/initramfs-linux.img
+            build/out/rootfs.squashfs
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (on v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          name: Telaris Node OS ${{ github.ref_name }} (experimental)
+          body_path: documentation/release-notas.md
+          files: |
+            build/out/telaris-node-os-*.iso
+            build/out/SHA256SUMS
+            build/out/initramfs-linux.img
+            build/out/kernel/bzImage
+            build/out/rootfs.squashfs

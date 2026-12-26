@@ -1,0 +1,347 @@
+#!/bin/sh
+# telaris-install — install Telaris Node OS on a disk from the live environment.
+#
+# Safety rules built into this script:
+#   * it never guesses a disk — the target must be chosen explicitly;
+#   * the destructive step requires typing the disk path to confirm;
+#   * it never touches any other disk;
+#   * the old partition table is saved to /root before overwriting.
+#
+# Usage:
+#   telaris-install                       interactive
+#   telaris-install --disk /dev/sdb --yes [options]
+#
+# Options:
+#   --disk DEV            target disk (e.g. /dev/sdb)
+#   --yes                 non-interactive: skip the confirmation prompts
+#   --node-name NAME      hostname for the node (default: telaris-node)
+#   --display-host IP     master (Linux Mint) IP for the network display
+#   --master-key-file F   install this SSH public key for root
+#   --master-key KEY      same, key given directly
+#   --static-ip CIDR      e.g. 192.168.1.50/24  (default: DHCP)
+#   --gateway IP          gateway for --static-ip
+#   --dry-run             show the plan and exit without writing anything
+set -eu
+
+PROG="telaris-install"
+TARGET_MNT="/mnt/telaris"
+VERSION="$(cat /etc/telaris/version 2>/dev/null || echo unknown)"
+LIVE_ISO="/media/cdrom"
+
+DISK=""
+ASSUME_YES=0
+NODE_NAME="telaris-node"
+DISPLAY_HOST=""
+MASTER_KEY_FILE=""
+MASTER_KEY=""
+STATIC_IP=""
+GATEWAY=""
+DRY_RUN=0
+
+say()  { echo "$PROG: $*"; }
+die()  { echo "$PROG: erro: $*" >&2; exit 1; }
+warn() { echo "$PROG: aviso: $*" >&2; }
+
+usage() {
+	sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+	exit 0
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--disk)            DISK="$2"; shift 2 ;;
+		--yes|-y)          ASSUME_YES=1; shift ;;
+		--node-name)       NODE_NAME="$2"; shift 2 ;;
+		--display-host)    DISPLAY_HOST="$2"; shift 2 ;;
+		--master-key-file) MASTER_KEY_FILE="$2"; shift 2 ;;
+		--master-key)      MASTER_KEY="$2"; shift 2 ;;
+		--static-ip)       STATIC_IP="$2"; shift 2 ;;
+		--gateway)         GATEWAY="$2"; shift 2 ;;
+		--dry-run)         DRY_RUN=1; shift ;;
+		-h|--help)         usage ;;
+		*) die "opção desconhecida: $1 (use --help)" ;;
+	esac
+done
+
+[ "$(id -u)" = "0" ] || die "execute como root"
+command -v parted >/dev/null 2>&1 || die "parted não encontrado"
+command -v mkfs.ext4 >/dev/null 2>&1 || die "mkfs.ext4 não encontrado (e2fsprogs)"
+command -v mkfs.vfat >/dev/null 2>&1 || die "mkfs.vfat não encontrado (dosfstools)"
+command -v grub-install >/dev/null 2>&1 || die "grub-install não encontrado"
+
+partdev() { # partdev <disk> <partno>
+	case "$1" in
+		*[0-9]) echo "${1}p$2" ;;
+		*)      echo "${1}$2" ;;
+	esac
+}
+
+disk_size() { lsblk -dno SIZE "$1" 2>/dev/null | tr -d ' '; }
+disk_model() { lsblk -dno MODEL "$1" 2>/dev/null | sed 's/^ *//;s/ *$//'; }
+
+list_disks() {
+	echo "Discos disponíveis:"
+	lsblk -dpno NAME,SIZE,MODEL,TYPE 2>/dev/null | grep -w disk | while read -r name size model type; do
+		printf '  %-14s %-8s %s\n' "$name" "$size" "$model"
+	done
+}
+
+live_source_disk() {
+	# Disk that hosts the live medium (must never be a target).
+	[ -f /run/telaris-live-source ] || return 0
+	src="$(cat /run/telaris-live-source)"
+	lsblk -dpno PKNAME "$src" 2>/dev/null | head -1 | sed 's|^|/dev/|'
+}
+
+# ---------------------------------------------------------------------------
+# Disk selection + confirmation
+# ---------------------------------------------------------------------------
+if [ -z "$DISK" ]; then
+	list_disks
+	echo
+	printf 'Digite o caminho do disco de destino (ex.: /dev/sdb): '
+	read -r DISK
+fi
+
+[ -b "$DISK" ] || die "não é um dispositivo de bloco: $DISK"
+[ -w "$DISK" ] || die "sem permissão de escrita em $DISK"
+case "$DISK" in
+	/dev/sd[a-z]|/dev/vd[a-z]|/dev/nvme[0-9]n[0-9]|/dev/mmcblk[0-9]) ;;
+	*) warn "nome de disco incomum: $DISK — confirme que é um disco inteiro (não uma partição)" ;;
+esac
+
+LIVE_DISK="$(live_source_disk)"
+if [ -n "$LIVE_DISK" ] && [ "$LIVE_DISK" = "$DISK" ]; then
+	die "$DISK é o disco da mídia live em uso — escolha outro disco"
+fi
+
+echo
+echo "======================================================================"
+echo " ATENÇÃO — OPERAÇÃO DESTRUTIVA"
+echo "======================================================================"
+echo " Disco escolhido: $DISK   ($(disk_size "$DISK"), $(disk_model "$DISK"))"
+echo " TODO o conteúdo e a tabela de partições deste disco serão apagados."
+echo " Nenhum outro disco será modificado."
+echo "======================================================================"
+echo
+
+if [ "$ASSUME_YES" != "1" ]; then
+	printf 'Para confirmar, digite exatamente o caminho do disco (%s): ' "$DISK"
+	read -r CONFIRM
+	[ "$CONFIRM" = "$DISK" ] || die "confirmação não coincide — nada foi alterado"
+
+	echo
+	echo "Configuração do nó (ENTER aceita o padrão):"
+	printf '  Nome do nó (hostname) [%s]: ' "$NODE_NAME"
+	read -r V; [ -n "$V" ] && NODE_NAME="$V"
+	printf '  IP do master (Linux Mint) para o display [%s]: ' "${DISPLAY_HOST:-vazio = configurar depois}"
+	read -r V; [ -n "$V" ] && DISPLAY_HOST="$V"
+	if [ -z "$MASTER_KEY" ] && [ -z "$MASTER_KEY_FILE" ]; then
+		printf '  Chave pública SSH do master (linha única; vazio = configurar depois):\n  > '
+		read -r V; [ -n "$V" ] && MASTER_KEY="$V"
+	fi
+fi
+
+if [ "$DRY_RUN" = "1" ]; then
+	say "dry-run: nenhuma alteração foi feita"
+	lsblk -no NAME,SIZE,FSTYPE,LABEL "$DISK" 2>/dev/null || true
+	exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Backup the current partition table (best effort)
+# ---------------------------------------------------------------------------
+mkdir -p /root
+BACKUP="/root/telaris-partition-backup-$(date +%Y%m%d-%H%M%S).txt"
+if command -v sfdisk >/dev/null 2>&1; then
+	sfdisk --dump "$DISK" > "$BACKUP" 2>/dev/null || true
+	[ -s "$BACKUP" ] && say "tabela de partições original salva em $BACKUP"
+fi
+
+# ---------------------------------------------------------------------------
+# Partitioning: GPT with BIOS boot + ESP + root
+# ---------------------------------------------------------------------------
+say "criando a tabela GPT e as partições em $DISK"
+parted -s "$DISK" mklabel gpt || die "falha ao criar a tabela GPT"
+parted -s "$DISK" mkpart bios_boot 1MiB 2MiB
+parted -s "$DISK" set 1 bios_grub on
+parted -s "$DISK" mkpart esp fat32 2MiB 514MiB
+parted -s "$DISK" set 2 esp on
+parted -s "$DISK" mkpart root ext4 514MiB 100%
+
+P_BIOS="$(partdev "$DISK" 1)"
+P_ESP="$(partdev "$DISK" 2)"
+P_ROOT="$(partdev "$DISK" 3)"
+sleep 1
+partprobe "$DISK" 2>/dev/null || true
+sleep 1
+
+say "formatando: ESP=$P_ESP  ROOT=$P_ROOT"
+mkfs.vfat -F32 -n TELARIS_ESP "$P_ESP" >/dev/null || die "falha ao formatar a ESP"
+mkfs.ext4 -F -L TELARIS_ROOT -m 1 "$P_ROOT" >/dev/null || die "falha ao formatar a raiz"
+
+# ---------------------------------------------------------------------------
+# Copy the root filesystem
+# ---------------------------------------------------------------------------
+mkdir -p "$TARGET_MNT"
+mount "$P_ROOT" "$TARGET_MNT" || die "falha ao montar $P_ROOT"
+mkdir -p "$TARGET_MNT/boot/efi"
+mount "$P_ESP" "$TARGET_MNT/boot/efi" || die "falha ao montar $P_ESP"
+
+say "copiando o sistema de arquivos (isso pode levar alguns minutos)"
+if [ -f "$LIVE_ISO/live/rootfs.squashfs" ]; then
+	mkdir -p /mnt/telaris-sq
+	mount -t squashfs -o ro "$LIVE_ISO/live/rootfs.squashfs" /mnt/telaris-sq || die "falha ao montar o squashfs"
+	rsync -a /mnt/telaris-sq/ "$TARGET_MNT/" || die "falha ao copiar o rootfs (rsync)"
+	umount /mnt/telaris-sq
+else
+	# Installing from a running Telaris system: copy the live filesystem
+	# (excluding the virtual filesystems).
+	rsync -a --one-file-system --exclude=/proc/* --exclude=/sys/* --exclude=/dev/* \
+		--exclude=/run/* --exclude=/tmp/* --exclude=/mnt/* --exclude=/media/* \
+		--exclude=/var/lib/telaris/jobs/* / "$TARGET_MNT/" || die "falha ao copiar o rootfs"
+fi
+
+# Kernel + initramfs from the live medium (or the running system)
+if [ -f "$LIVE_ISO/boot/vmlinuz-linux" ]; then
+	cp "$LIVE_ISO/boot/vmlinuz-linux" "$TARGET_MNT/boot/vmlinuz-linux"
+	cp "$LIVE_ISO/boot/initramfs-linux.img" "$TARGET_MNT/boot/initramfs-linux.img"
+elif [ -f /boot/vmlinuz-linux ]; then
+	cp /boot/vmlinuz-linux "$TARGET_MNT/boot/vmlinuz-linux"
+	cp /boot/initramfs-linux.img "$TARGET_MNT/boot/initramfs-linux.img"
+else
+	die "não encontrei vmlinuz-linux/initramfs-linux.img na mídia live"
+fi
+
+# ---------------------------------------------------------------------------
+# System configuration
+# ---------------------------------------------------------------------------
+ROOT_UUID="$(blkid -s UUID -o value "$P_ROOT")"
+ESP_UUID="$(blkid -s UUID -o value "$P_ESP")"
+
+cat > "$TARGET_MNT/etc/fstab" <<EOF
+# Telaris Node OS — /etc/fstab
+UUID=$ROOT_UUID	/	ext4	defaults,noatime	0	1
+UUID=$ESP_UUID	/boot/efi	vfat	umask=0077	0	2
+EOF
+
+echo "$NODE_NAME" > "$TARGET_MNT/etc/hostname"
+cat > "$TARGET_MNT/etc/hosts" <<EOF
+127.0.0.1	localhost
+::1		localhost
+127.0.1.1	$NODE_NAME
+EOF
+
+# Node configuration (display host, etc.)
+CONF="$TARGET_MNT/etc/telaris/telaris.conf"
+if [ -n "$DISPLAY_HOST" ]; then
+	sed -i "s|^TELARIS_DISPLAY_HOST=.*|TELARIS_DISPLAY_HOST=\"$DISPLAY_HOST\"|" "$CONF"
+fi
+sed -i "s|^TELARIS_NODE_NAME=.*|TELARIS_NODE_NAME=\"$NODE_NAME\"|" "$CONF"
+
+# SSH key for the master
+KEYS="$TARGET_MNT/etc/telaris/authorized_keys"
+if [ -n "$MASTER_KEY_FILE" ]; then
+	[ -f "$MASTER_KEY_FILE" ] || die "arquivo de chave não encontrado: $MASTER_KEY_FILE"
+	cat "$MASTER_KEY_FILE" >> "$KEYS"
+elif [ -n "$MASTER_KEY" ]; then
+	echo "$MASTER_KEY" >> "$KEYS"
+fi
+if [ -s "$KEYS" ]; then
+	mkdir -p "$TARGET_MNT/root/.ssh"
+	cp "$KEYS" "$TARGET_MNT/root/.ssh/authorized_keys"
+	chmod 600 "$TARGET_MNT/root/.ssh/authorized_keys" "$KEYS"
+	chmod 700 "$TARGET_MNT/root/.ssh"
+fi
+
+# Static network configuration (optional)
+if [ -n "$STATIC_IP" ]; then
+	IFACE="$(ls /sys/class/net | grep -v '^lo$' | head -1)"
+	[ -n "$IFACE" ] || IFACE=eth0
+	{
+		echo "# telaris-keep: configuração estática definida na instalação"
+		echo "auto $IFACE"
+		echo "iface $IFACE inet static"
+		echo "	address $STATIC_IP"
+		[ -n "$GATEWAY" ] && echo "	gateway $GATEWAY"
+	} > "$TARGET_MNT/etc/network/interfaces"
+fi
+
+# ---------------------------------------------------------------------------
+# Bootloader (GRUB, BIOS + UEFI)
+# ---------------------------------------------------------------------------
+cat > "$TARGET_MNT/boot/grub.cfg.telaris" <<EOF
+set default=0
+set timeout=3
+
+menuentry "Telaris Node OS" {
+	search --no-floppy --set=root --label TELARIS_ROOT
+	linux /boot/vmlinuz-linux root=UUID=$ROOT_UUID ro console=tty0 quiet
+	initrd /boot/initramfs-linux.img
+}
+
+menuentry "Telaris Node OS (recuperação)" {
+	search --no-floppy --set=root --label TELARIS_ROOT
+	linux /boot/vmlinuz-linux root=UUID=$ROOT_UUID ro telaris.recovery=1 console=tty0
+	initrd /boot/initramfs-linux.img
+}
+
+menuentry "Console de diagnóstico (shell)" {
+	search --no-floppy --set=root --label TELARIS_ROOT
+	linux /boot/vmlinuz-linux root=UUID=$ROOT_UUID ro telaris.shell=1 console=tty0
+	initrd /boot/initramfs-linux.img
+}
+EOF
+mkdir -p "$TARGET_MNT/boot/grub"
+cp "$TARGET_MNT/boot/grub.cfg.telaris" "$TARGET_MNT/boot/grub/grub.cfg"
+rm -f "$TARGET_MNT/boot/grub.cfg.telaris"
+
+# Bind the virtual filesystems needed by grub-install.
+for d in dev proc sys; do
+	[ -d "$TARGET_MNT/$d" ] || mkdir -p "$TARGET_MNT/$d"
+	mount --bind "/$d" "$TARGET_MNT/$d" 2>/dev/null || true
+done
+
+say "instalando o GRUB (BIOS)"
+chroot "$TARGET_MNT" grub-install --target=i386-pc --boot-directory=/boot --recheck "$DISK" >/dev/null 2>&1 \
+	&& say "GRUB BIOS instalado" || warn "grub-install i386-pc falhou (continue se o destino é UEFI)"
+
+if [ -d /sys/firmware/efi ]; then
+	[ -d "$TARGET_MNT/sys/firmware/efi/efivars" ] || \
+		mount --bind /sys/firmware/efi/efivars "$TARGET_MNT/sys/firmware/efi/efivars" 2>/dev/null || true
+	say "instalando o GRUB (UEFI)"
+	chroot "$TARGET_MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+		--boot-directory=/boot --bootloader-id=telaris --no-nvram >/dev/null 2>&1 \
+		&& say "GRUB UEFI instalado" || warn "grub-install x86_64-efi falhou"
+	# Removable path: works even when the firmware ignores NVRAM entries.
+	chroot "$TARGET_MNT" grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+		--boot-directory=/boot --bootloader-id=telaris --no-nvram --removable >/dev/null 2>&1 \
+		&& say "GRUB UEFI (caminho removível) instalado" || true
+else
+	say "firmware BIOS legado detectado — apenas GRUB i386-pc é necessário"
+fi
+
+echo "$VERSION" > "$TARGET_MNT/etc/telaris/version"
+echo "installed=$(date '+%Y-%m-%dT%H:%M:%S%z')" > "$TARGET_MNT/etc/telaris/installed"
+
+sync
+for d in sys proc dev; do umount "$TARGET_MNT/$d" 2>/dev/null || true; done
+umount "$TARGET_MNT/boot/efi" 2>/dev/null || true
+umount "$TARGET_MNT" 2>/dev/null || true
+
+echo
+echo "======================================================================"
+echo " Telaris Node OS $VERSION instalado em $DISK"
+echo "  - Sistema:    $P_ROOT (ext4, UUID $ROOT_UUID)"
+echo "  - ESP:        $P_ESP (FAT32)"
+echo "  - Hostname:   $NODE_NAME"
+echo "  - Display:    ${DISPLAY_HOST:-não configurado (use: telaris-node display set-host IP)}"
+echo "  - Bootloader: GRUB (BIOS e/ou UEFI)"
+echo "======================================================================"
+echo "Remova a mídia de instalação e reinicie:  reboot"
+echo
+if [ "$ASSUME_YES" != "1" ]; then
+	printf 'Pressione ENTER para reiniciar agora, ou Ctrl+C para voltar ao shell... '
+	read -r _
+	reboot
+fi

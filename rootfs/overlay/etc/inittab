@@ -1,0 +1,18 @@
+# Telaris Node OS — /etc/inittab
+# tty1 is the diagnostic console with root autologin (the node has no
+# desktop environment; the display receiver owns the graphics output).
+
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+
+tty1::respawn:/sbin/agetty --autologin root --noclear tty1 38400 linux
+tty2::respawn:/sbin/agetty --noclear tty2 38400 linux
+
+# Serial console (VM testing, headless diagnostics).  On hardware without a
+# serial port the 8250 driver still exposes ttyS0 and agetty simply waits.
+ttyS0::respawn:/sbin/agetty --autologin root -L 115200 ttyS0 vt100
+
+::ctrlaltdel:/sbin/reboot
+
+::shutdown:/sbin/openrc shutdown

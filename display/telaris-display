@@ -1,0 +1,23 @@
+#!/bin/sh
+# telaris-display — node-side wrapper around telaris-display-recv.
+#
+# Reads the display server from /etc/telaris/telaris.conf and starts the
+# receiver on the bare console (SDL KMSDRM) unless a graphical session is
+# already present (handy for testing on a desktop).
+CONF=/etc/telaris/telaris.conf
+[ -f "$CONF" ] && . "$CONF"
+
+HOST="${TELARIS_DISPLAY_HOST:-}"
+PORT="${TELARIS_DISPLAY_PORT:-5000}"
+
+if [ -z "$HOST" ]; then
+	echo "telaris-display: TELARIS_DISPLAY_HOST is not configured in $CONF" >&2
+	exit 0
+fi
+
+if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${SDL_VIDEODRIVER:-}" ]; then
+	SDL_VIDEODRIVER=kmsdrm
+	export SDL_VIDEODRIVER
+fi
+
+exec /usr/local/bin/telaris-display-recv --host "$HOST" --port "$PORT" --fullscreen "$@"

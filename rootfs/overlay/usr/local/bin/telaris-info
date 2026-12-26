@@ -1,0 +1,12 @@
+#!/bin/sh
+# telaris-info — one-screen summary of the node (used by login and scripts)
+VER="$(cat /etc/telaris/version 2>/dev/null || echo unknown)"
+. /etc/telaris/telaris.conf 2>/dev/null || true
+
+echo "Telaris Node OS $VER — $(hostname)"
+echo "  kernel:    $(uname -r)"
+echo "  cpu:       $(nproc) threads, load $(cut -d' ' -f1-3 /proc/loadavg)"
+echo "  memory:    $(awk '/MemTotal/{printf "%.1f MiB", $2/1024}' /proc/meminfo) total, $(awk '/MemAvailable/{printf "%.1f MiB", $2/1024}' /proc/meminfo) available"
+echo "  network:   $(ip -4 -o addr show scope global 2>/dev/null | awk '{print $2" "$4}' | tr '\n' ' ')"
+echo "  display:   host=${TELARIS_DISPLAY_HOST:-unset} port=${TELARIS_DISPLAY_PORT:-5000}"
+echo "  distccd:   $(rc-service distccd status 2>&1 | head -1)"

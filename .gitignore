@@ -1,0 +1,13 @@
+# Build outputs and caches
+/build/
+/out/
+*.iso
+*.img
+*.squashfs
+*.o
+*.pyc
+__pycache__/
+
+# Local developer state
+.env
+*.log

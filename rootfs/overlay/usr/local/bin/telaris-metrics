@@ -1,0 +1,66 @@
+#!/bin/sh
+# telaris-metrics — report node metrics as JSON.
+#
+#   telaris-metrics          one-shot JSON on stdout (used by `telaris-node metrics`)
+#   telaris-metrics daemon   loop, atomically updating /run/telaris/metrics.json
+set -u
+
+STATE=/run/telaris/metrics.state
+OUT=/run/telaris/metrics.json
+
+json_metrics() {
+	local up l1 l5 l15 cpus mt ma st sf total idle pt pi dt di pct
+	local temps freqs i t f first
+
+	up=$(cut -d. -f1 /proc/uptime 2>/dev/null || echo 0)
+	read -r l1 l5 l15 _ < /proc/loadavg
+	cpus=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo)
+
+	mt=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+	ma=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)
+	st=$(awk '/^SwapTotal:/{print $2}' /proc/meminfo)
+	sf=$(awk '/^SwapFree:/{print $2}' /proc/meminfo)
+
+	set -- $(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t, $5+$6}' /proc/stat)
+	total=$1; idle=$2
+	pct=0
+	if [ -f "$STATE" ]; then
+		read -r pt pi < "$STATE" 2>/dev/null || { pt=0; pi=0; }
+		dt=$((total - pt)); di=$((idle - pi))
+		if [ "$dt" -gt 0 ]; then
+			pct=$(awk -v dt="$dt" -v di="$di" 'BEGIN{printf "%.1f", 100*(dt-di)/dt}')
+		fi
+	fi
+	mkdir -p /run/telaris 2>/dev/null || true
+	echo "$total $idle" > "$STATE" 2>/dev/null || true
+
+	temps=""
+	for f in /sys/class/thermal/thermal_zone*/temp; do
+		[ -r "$f" ] || continue
+		t=$(cat "$f" 2>/dev/null)
+		[ -n "$t" ] || continue
+		temps="${temps:+$temps,}$(awk -v t="$t" 'BEGIN{printf "%.1f", t/1000}')"
+	done
+
+	freqs=""
+	for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_cur_freq; do
+		[ -r "$f" ] || continue
+		t=$(cat "$f" 2>/dev/null)
+		[ -n "$t" ] || continue
+		freqs="${freqs:+$freqs,}$((t / 1000))"
+	done
+
+	printf '{"hostname":"%s","timestamp":%s,"uptime_s":%s,"load1":%s,"load5":%s,"load15":%s,"cpu_count":%s,"cpu_usage_pct":%s,"mem_total_kb":%s,"mem_available_kb":%s,"swap_total_kb":%s,"swap_free_kb":%s,"temps_c":[%s],"freq_mhz":[%s]}\n' \
+		"$(hostname)" "$(date +%s)" "$up" "$l1" "$l5" "$l15" "$cpus" "$pct" \
+		"$mt" "$ma" "$st" "$sf" "$temps" "$freqs"
+}
+
+if [ "${1:-}" = "daemon" ]; then
+	mkdir -p /run/telaris
+	while :; do
+		json_metrics > "$OUT.tmp.$$" 2>/dev/null && mv "$OUT.tmp.$$" "$OUT"
+		sleep 5
+	done
+else
+	json_metrics
+fi

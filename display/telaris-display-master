@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# telaris-display-master — virtual extended display for the Telaris node.
+#
+# Runs on the Linux Mint (master) PC.  It creates an independent 1920x1080
+# X display with Xvfb, encodes it to H.264/MPEG-TS with FFmpeg and serves it
+# on TCP so the Telaris node can present it (telaris-display-recv).
+#
+# This is a real *extended* display: it is a separate X screen (:100 by
+# default) that applications can be launched on with
+#   telaris-display-master run <application>
+#
+# Requirements (Linux Mint):   sudo apt install xvfb ffmpeg
+# Optional (window manager):   sudo apt install openbox
+#
+# Configuration: ~/.config/telaris/display.conf (shell syntax), e.g.
+#   TELARIS_DISPLAY_NUM=:100
+#   TELARIS_DISPLAY_WIDTH=1920
+#   TELARIS_DISPLAY_HEIGHT=1080
+#   TELARIS_DISPLAY_FPS=30
+#   TELARIS_DISPLAY_PORT=5000
+#   TELARIS_DISPLAY_BITRATE=8M
+#   TELARIS_DISPLAY_ENCODER=auto        # auto | libx264 | vaapi
+#
+# Commands: start | stop | status | run <cmd...> | logs
+set -euo pipefail
+
+CONF="${TELARIS_DISPLAY_CONF:-$HOME/.config/telaris/display.conf}"
+# shellcheck disable=SC1090
+if [ -f "$CONF" ]; then . "$CONF"; fi
+
+DISP="${TELARIS_DISPLAY_NUM:-:100}"
+WIDTH="${TELARIS_DISPLAY_WIDTH:-1920}"
+HEIGHT="${TELARIS_DISPLAY_HEIGHT:-1080}"
+FPS="${TELARIS_DISPLAY_FPS:-30}"
+PORT="${TELARIS_DISPLAY_PORT:-5000}"
+BITRATE="${TELARIS_DISPLAY_BITRATE:-8M}"
+ENCODER="${TELARIS_DISPLAY_ENCODER:-auto}"
+
+RUNDIR="${XDG_RUNTIME_DIR:-/tmp}/telaris-display-$USER"
+XVFB_PID="$RUNDIR/xvfb.pid"
+WM_PID="$RUNDIR/wm.pid"
+ENC_PID="$RUNDIR/encoder.pid"
+RUNNING="$RUNDIR/encoder.running"
+XVFB_LOG="$RUNDIR/xvfb.log"
+ENC_LOG="$RUNDIR/encoder.log"
+
+die() { echo "telaris-display-master: $*" >&2; exit 1; }
+
+need() {
+	command -v "$1" >/dev/null 2>&1 || die "missing dependency '$1' (see --help text)"
+}
+
+display_number() { echo "${DISP#:}"; }
+
+# --- encoder command ---------------------------------------------------------
+build_ffmpeg_cmd() {
+	local vf=() enc=()
+	case "$ENCODER" in
+	vaapi)
+		enc=(-vaapi_device /dev/dri/renderD128 -vf 'format=nv12,hwupload' -c:v h264_vaapi -b:v "$BITRATE")
+		;;
+	libx264|*)
+		enc=(-c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p
+		     -g $((FPS * 2)) -keyint_min "$FPS" -sc_threshold 0
+		     -b:v "$BITRATE" -maxrate "$BITRATE" -bufsize "$BITRATE")
+		;;
+	esac
+	if [ "$ENCODER" = auto ]; then
+		if [ -e /dev/dri/renderD128 ] && ffmpeg -hide_banner -encoders 2>/dev/null | grep -q h264_vaapi; then
+			enc=(-vaapi_device /dev/dri/renderD128 -vf 'format=nv12,hwupload' -c:v h264_vaapi -b:v "$BITRATE")
+		else
+			enc=(-c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p
+			     -g $((FPS * 2)) -keyint_min "$FPS" -sc_threshold 0
+			     -b:v "$BITRATE" -maxrate "$BITRATE" -bufsize "$BITRATE")
+		fi
+	fi
+
+	FFMPEG_CMD=(ffmpeg -hide_banner -loglevel error -nostdin
+		-f x11grab -draw_mouse 1 -video_size "${WIDTH}x${HEIGHT}" -framerate "$FPS" -i "$DISP"
+		"${enc[@]}" -f mpegts -listen 1 "tcp://0.0.0.0:${PORT}")
+}
+
+start_encoder_loop() {
+	: > "$RUNNING"
+	build_ffmpeg_cmd
+	# The loop restarts the listener after each client disconnect.
+	(
+		while [ -f "$RUNNING" ]; do
+			"${FFMPEG_CMD[@]}" || true
+			if [ -f "$RUNNING" ]; then sleep 0.3; fi
+		done
+	) >>"$ENC_LOG" 2>&1 &
+	echo $! > "$ENC_PID"
+}
+
+start_wm() {
+	local wm
+	for wm in openbox fluxbox icewm jwm xfwm4; do
+		if command -v "$wm" >/dev/null 2>&1; then
+			DISPLAY="$DISP" "$wm" >/dev/null 2>&1 &
+			echo $! > "$WM_PID"
+			return 0
+		fi
+	done
+	echo "telaris-display-master: no window manager found (install openbox for window decorations)"
+	return 0
+}
+
+cmd_start() {
+	need Xvfb
+	need ffmpeg
+	mkdir -p "$RUNDIR"
+
+	if [ -f "$XVFB_PID" ] && kill -0 "$(cat "$XVFB_PID")" 2>/dev/null; then
+		echo "display $DISP is already running"
+	else
+		Xvfb "$DISP" -screen 0 "${WIDTH}x${HEIGHT}x24" -ac -nolisten tcp \
+			>"$XVFB_LOG" 2>&1 &
+		echo $! > "$XVFB_PID"
+		local i
+		for i in $(seq 1 50); do
+			if [ -S "/tmp/.X11-unix/X$(display_number)" ]; then break; fi
+			sleep 0.1
+		done
+		[ -S "/tmp/.X11-unix/X$(display_number)" ] || die "Xvfb did not start (see $XVFB_LOG)"
+		start_wm
+	fi
+
+	if [ -f "$ENC_PID" ] && kill -0 "$(cat "$ENC_PID")" 2>/dev/null; then
+		echo "encoder is already running"
+	else
+		start_encoder_loop
+		echo "encoder listening on tcp://0.0.0.0:${PORT} (${WIDTH}x${HEIGHT}@${FPS}, ${ENCODER})"
+	fi
+	echo "extended display ready: DISPLAY=$DISP"
+	echo "launch applications on it with:  telaris-display-master run <command>"
+}
+
+stop_pidfile() {
+	local f="$1"
+	[ -f "$f" ] || return 0
+	local pid
+	pid="$(cat "$f" 2>/dev/null || true)"
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+		kill "$pid" 2>/dev/null || true
+		sleep 0.3
+		kill -9 "$pid" 2>/dev/null || true
+	fi
+	rm -f "$f"
+}
+
+cmd_stop() {
+	rm -f "$RUNNING"
+	stop_pidfile "$ENC_PID"
+	stop_pidfile "$WM_PID"
+	stop_pidfile "$XVFB_PID"
+	echo "telaris display stopped"
+}
+
+cmd_status() {
+	local x=stopped e=stopped
+	if [ -f "$XVFB_PID" ] && kill -0 "$(cat "$XVFB_PID")" 2>/dev/null; then x=running; fi
+	if [ -f "$ENC_PID" ] && kill -0 "$(cat "$ENC_PID")" 2>/dev/null; then e=running; fi
+	echo "display: $DISP ($x)  encoder: $e  stream: tcp://0.0.0.0:${PORT}  ${WIDTH}x${HEIGHT}@${FPS}"
+	if command -v ss >/dev/null 2>&1; then
+		ss -ltnp 2>/dev/null | grep -E ":${PORT} " || true
+	fi
+}
+
+cmd_run() {
+	[ $# -gt 0 ] || die "usage: $0 run <command> [args...]"
+	DISPLAY="$DISP" exec "$@"
+}
+
+cmd_logs() { tail -n 50 "$ENC_LOG" 2>/dev/null || true; }
+
+case "${1:-}" in
+	start)  cmd_start ;;
+	stop)   cmd_stop ;;
+	status) cmd_status ;;
+	run)    shift; cmd_run "$@" ;;
+	logs)   cmd_logs ;;
+	*) echo "usage: $0 {start|stop|status|run <cmd>|logs}"; exit 2 ;;
+esac

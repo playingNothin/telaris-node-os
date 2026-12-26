@@ -1,0 +1,78 @@
+#!/bin/sh
+# telaris-recovery — diagnostic and recovery helper for a Telaris node.
+#
+#   telaris-recovery status      show disks, services and recent errors
+#   telaris-recovery capture     write a diagnostics bundle to /tmp
+#   telaris-recovery safe-mode   stop display + compute worker (keep SSH alive)
+#   telaris-recovery restart-net restart networking and sshd
+#
+# It never touches partitions or files on its own.
+set -u
+
+VER="$(cat /etc/telaris/version 2>/dev/null || echo unknown)"
+
+show_status() {
+	echo "== Telaris Node OS $VER =="
+	echo "hostname: $(hostname)"
+	echo "kernel:   $(uname -r)"
+	echo
+	echo "== Boot mode =="
+	[ -d /sys/firmware/efi ] && echo "UEFI" || echo "Legacy BIOS"
+	[ -f /run/telaris/recovery ] && echo "recovery boot entry active"
+	echo
+	echo "== Filesystems =="
+	df -h / 2>/dev/null
+	echo
+	echo "== Memory =="
+	free -m 2>/dev/null || awk '/MemTotal|MemAvailable/{print}' /proc/meminfo
+	echo
+	echo "== Services =="
+	for s in sshd networking telaris-display telaris-metrics distccd; do
+		printf '%-18s %s\n' "$s" "$(rc-service "$s" status 2>&1 | head -1)"
+	done
+	echo
+	echo "== Network =="
+	ip -4 -o addr show scope global 2>/dev/null || true
+	ip route 2>/dev/null | head -5
+	echo
+	echo "== Temperatures =="
+	for f in /sys/class/thermal/thermal_zone*/temp; do
+		[ -r "$f" ] && awk -v f="$f" -v t="$(cat "$f")" 'BEGIN{printf "%s: %.1fC\n", f, t/1000}'
+	done
+	echo
+	echo "== Last errors =="
+	logread 2>/dev/null | grep -iE 'error|fail|telaris' | tail -20 || dmesg | tail -20
+}
+
+capture() {
+	out="/tmp/telaris-diag-$(hostname)-$(date +%Y%m%d-%H%M%S).txt"
+	{
+		show_status
+		echo "== dmesg =="; dmesg
+		echo "== telaris.conf =="; cat /etc/telaris/telaris.conf 2>/dev/null
+		echo "== display log =="; tail -100 /var/log/telaris/display.log 2>/dev/null
+		echo "== jobs =="; telaris-job list 2>/dev/null
+	} > "$out" 2>&1
+	echo "diagnostics written to $out"
+}
+
+safe_mode() {
+	echo "stopping optional services (display receiver, distccd)..."
+	rc-service telaris-display stop 2>/dev/null
+	rc-service distccd stop 2>/dev/null
+	echo "SSH and networking left untouched."
+}
+
+restart_net() {
+	rc-service networking restart 2>/dev/null
+	rc-service sshd restart 2>/dev/null
+	echo "network restarted: $(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | tr '\n' ' ')"
+}
+
+case "${1:-status}" in
+	status)      show_status ;;
+	capture)     capture ;;
+	safe-mode)   safe_mode ;;
+	restart-net) restart_net ;;
+	*) echo "usage: telaris-recovery {status|capture|safe-mode|restart-net}"; exit 2 ;;
+esac

@@ -1,0 +1,209 @@
+#!/bin/sh
+# Telaris Node OS — initramfs / PID 1
+#
+# Responsibilities (kept deliberately small):
+#   1. mount the virtual filesystems the kernel needs after early boot
+#   2. locate and mount the Telaris root filesystem (installed disk or live ISO)
+#   3. hand over to the real init (/sbin/init) with switch_root
+#
+# Kernel command line options understood here:
+#   root=UUID=<uuid>          root filesystem on local storage (default)
+#   rootfstype=<fs>           defaults to ext4
+#   telaris.live=1            boot the live/installer environment from the ISO
+#   telaris.recovery=1        normal root, but skip optional services (OpenRC reads the marker)
+#   telaris.shell=1           drop to a diagnostic shell before switching root
+#
+# Every message carries the "TELARIS:" prefix so it can be grepped from the
+# kernel log (dmesg | grep TELARIS).
+
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+say() {
+	echo "TELARIS: $*" > /dev/kmsg 2>/dev/null
+	echo "TELARIS: $*"
+}
+
+emergency_shell() {
+	say "!!! $*"
+	say "!!! starting diagnostic shell (exit to retry)"
+	PS1='telaris-init# '
+	export PS1
+	exec /bin/sh -i
+}
+
+# --------------------------------------------------------------------------
+# Early setup
+# --------------------------------------------------------------------------
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sysfs /sys 2>/dev/null
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+
+mkdir -p /dev/pts /dev/shm /run /tmp /newroot /live /mnt/cd
+mount -t devpts devpts /dev/pts 2>/dev/null
+mount -t tmpfs -o mode=0755 tmpfs /run 2>/dev/null
+mount -t tmpfs -o mode=1777 tmpfs /tmp 2>/dev/null
+
+# cgroup v2 for the compute worker's resource limits.  Mounted here (before
+# switch_root) so the hierarchy survives into the root filesystem.
+mkdir -p /sys/fs/cgroup
+mount -t cgroup2 cgroup2 /sys/fs/cgroup 2>/dev/null || true
+
+# --------------------------------------------------------------------------
+# Kernel command line
+# --------------------------------------------------------------------------
+LIVE=0
+ROOTSPEC=""
+ROOTFSTYPE="ext4"
+RECOVERY=0
+SHELL=0
+
+for arg in $(cat /proc/cmdline); do
+	case "$arg" in
+		telaris.live=*)      LIVE="${arg#*=}" ;;
+		telaris.root=*)      ROOTSPEC="${arg#*=}" ;;
+		root=*)              ROOTSPEC="${arg#*=}" ;;
+		rootfstype=*)        ROOTFSTYPE="${arg#*=}" ;;
+		telaris.recovery=1)  RECOVERY=1 ;;
+		telaris.shell=1)     SHELL=1 ;;
+	esac
+done
+
+say "initramfs $(cat /etc/telaris-release 2>/dev/null)"
+say "cmdline: $(cat /proc/cmdline)"
+
+if [ "$SHELL" = 1 ]; then
+	emergency_shell "diagnostic shell requested on the kernel command line"
+fi
+
+move_mounts() {
+	# Move the virtual filesystems into the new root so they survive switch_root.
+	for m in dev proc sys run; do
+		mkdir -p "/newroot/$m"
+		mount --move "/$m" "/newroot/$m" 2>/dev/null || true
+	done
+}
+
+finish_boot() {
+	move_mounts
+	# The markers are written to the *moved* /run tmpfs, so the OpenRC
+	# services of the real root can see them.
+	[ "$RECOVERY" = 1 ] && echo 1 > /newroot/run/telaris-recovery 2>/dev/null
+	[ -n "$LIVE_ISO_DEV" ] && echo "$LIVE_ISO_DEV" > /newroot/run/telaris-live-source 2>/dev/null
+	if [ ! -x /newroot/sbin/init ]; then
+		emergency_shell "no /sbin/init in the new root"
+	fi
+	say "switching root to /newroot ($ROOTFSTYPE)"
+	exec switch_root /newroot /sbin/init
+}
+
+# --------------------------------------------------------------------------
+# Live / installer mode: root filesystem is on the ISO
+# --------------------------------------------------------------------------
+if [ "$LIVE" = 1 ]; then
+	say "live mode: looking for the Telaris ISO"
+	ISO_DEV=""
+	tries=0
+	while [ $tries -lt 40 ]; do
+		ISO_DEV=$(findfs LABEL=TELARIS_LIVE 2>/dev/null)
+		[ -n "$ISO_DEV" ] && break
+		sleep 0.25
+		tries=$((tries + 1))
+	done
+
+	ISO_MOUNTED=0
+	if [ -z "$ISO_DEV" ]; then
+		# last resort: probe common optical/removable devices
+		for d in /dev/sr0 /dev/sr1 /dev/sda1 /dev/sda /dev/sdb1 /dev/vda /dev/vda1 /dev/nvme0n1p1; do
+			[ -b "$d" ] || continue
+			if mount -t iso9660 -o ro "$d" /mnt/cd 2>/dev/null; then
+				if [ -f /mnt/cd/live/rootfs.squashfs ]; then
+					ISO_DEV="$d"
+					ISO_MOUNTED=1
+					break
+				fi
+				umount /mnt/cd
+			fi
+		done
+	fi
+	[ -z "$ISO_DEV" ] && emergency_shell "cannot find the Telaris live medium (label TELARIS_LIVE)"
+
+	say "live medium: $ISO_DEV"
+	if [ "$ISO_MOUNTED" != 1 ]; then
+		mount -t iso9660 -o ro "$ISO_DEV" /mnt/cd || emergency_shell "cannot mount the live medium"
+	fi
+	LIVE_ISO_DEV="$ISO_DEV"
+
+	if [ ! -f /mnt/cd/live/rootfs.squashfs ]; then
+		emergency_shell "the live medium has no /live/rootfs.squashfs"
+	fi
+
+	mount -t squashfs -o ro /mnt/cd/live/rootfs.squashfs /live/ro 2>/dev/null || {
+		mkdir -p /live/ro
+		mount -t squashfs -o ro /mnt/cd/live/rootfs.squashfs /live/ro
+	}
+
+	mkdir -p /live/rw/upper /live/rw/work
+	mount -t tmpfs -o mode=0755,size=70% tmpfs /live/rw || emergency_shell "cannot create the live overlay"
+	mkdir -p /live/rw/upper /live/rw/work
+	mount -t overlay overlay \
+		-o lowerdir=/live/ro,upperdir=/live/rw/upper,workdir=/live/rw/work \
+		/newroot || emergency_shell "cannot mount the live overlay"
+
+	# Keep the ISO reachable from the live system (installer needs its kernel
+	# and squashfs) and remember where it lives.
+	mkdir -p /newroot/media/cdrom
+	mount --move /mnt/cd /newroot/media/cdrom 2>/dev/null || \
+		cp /mnt/cd/telaris-release /newroot/tmp/ 2>/dev/null
+	mkdir -p /newroot/run
+	echo "$ISO_DEV" > /newroot/run/telaris-live-source 2>/dev/null
+
+	ROOTFSTYPE="overlay"
+	say "live root prepared"
+	finish_boot
+fi
+
+# --------------------------------------------------------------------------
+# Installed system: root on local storage
+# --------------------------------------------------------------------------
+if [ -z "$ROOTSPEC" ]; then
+	ROOTSPEC="UUID=$(blkid -s UUID -o value /dev/sda2 2>/dev/null)"
+	say "no root= given, guessing $ROOTSPEC"
+fi
+
+is_uuid_or_label() {
+	case "$1" in
+		UUID=*|LABEL=*|PARTUUID=*) return 0 ;;
+	esac
+	return 1
+}
+
+DEV=""
+tries=0
+while [ $tries -lt 60 ]; do
+	case "$ROOTSPEC" in
+		UUID=*|LABEL=*|PARTUUID=*)
+			DEV=$(findfs "$ROOTSPEC" 2>/dev/null)
+			;;
+		/dev/*) DEV="$ROOTSPEC" ;;
+		*)      DEV="/dev/$ROOTSPEC" ;;
+	esac
+	[ -n "$DEV" ] && [ -b "$DEV" ] && break
+	DEV=""
+	sleep 0.25
+	tries=$((tries + 1))
+done
+
+if [ -z "$DEV" ]; then
+	emergency_shell "root device '$ROOTSPEC' not found after 15s"
+fi
+
+say "mounting root device $DEV as $ROOTFSTYPE"
+if ! mount -t "$ROOTFSTYPE" -o rw "$DEV" /newroot; then
+	say "rw mount failed, retrying read-only"
+	if ! mount -t "$ROOTFSTYPE" -o ro "$DEV" /newroot; then
+		emergency_shell "cannot mount $DEV ($ROOTFSTYPE)"
+	fi
+fi
+
+finish_boot

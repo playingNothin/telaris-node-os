@@ -1,0 +1,59 @@
+#!/sbin/openrc-run
+# Telaris Node OS — compute worker (distccd)
+#
+# Replaces Alpine's distccd service script (which creates /var/run/distccd
+# with mode 644 — a directory nobody can enter — and then fails to start).
+# Configuration comes from /etc/telaris/telaris.conf:
+#   TELARIS_DISTCC_JOBS    "auto" (default: one job per thread) or a number
+#   TELARIS_DISTCC_NICE    10 by default
+#   TELARIS_DISTCC_ALLOW   allowed subnets (space separated)
+description="Telaris compute worker (distccd)"
+
+PIDFILE="/run/distccd.pid"
+
+depend() {
+	need net
+	after firewall
+	use dns
+}
+
+start() {
+	. /etc/telaris/telaris.conf 2>/dev/null || true
+
+	local jobs nice allow a allowopt
+	jobs="${TELARIS_DISTCC_JOBS:-auto}"
+	[ "$jobs" = "auto" ] && jobs="$(nproc)"
+	nice="${TELARIS_DISTCC_NICE:-10}"
+	allow="${TELARIS_DISTCC_ALLOW:-127.0.0.1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16}"
+	allowopt=""
+	for a in $allow; do
+		allowopt="$allowopt --allow $a"
+	done
+
+	mkdir -p /run/distccd /var/log/telaris
+	chmod 755 /run/distccd
+	chown distcc:distcc /run/distccd 2>/dev/null || true
+
+	ebegin "Starting Telaris distccd (jobs=$jobs, nice=$nice)"
+	start-stop-daemon --start --quiet --background --make-pidfile \
+		--pidfile "$PIDFILE" --exec /usr/bin/distccd -- \
+		--daemon --no-detach --port 3632 --jobs "$jobs" --nice "$nice" \
+		--user distcc --pid-file "$PIDFILE" $allowopt
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping Telaris distccd"
+	start-stop-daemon --stop --quiet --pidfile "$PIDFILE" --retry TERM/3/KILL/3
+	rm -f "$PIDFILE"
+	eend $?
+}
+
+status() {
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		einfo "telaris distccd is running"
+		return 0
+	fi
+	einfo "telaris distccd is stopped"
+	return 3
+}

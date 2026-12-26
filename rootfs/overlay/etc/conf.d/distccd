@@ -1,0 +1,11 @@
+# Telaris Node OS — distccd (compute worker) configuration
+# Sourced by /etc/init.d/distccd.  The node only accepts the local networks.
+
+DISTCCD_EXEC="/usr/bin/distccd"
+DISTCCD_PIDFILE="/var/run/distccd/distccd.pid"
+DISTCCD_NICE="10"
+DISTCCD_AVAHI="no"
+
+# One distccd job per hardware thread, limited to the local subnets.
+DISTCCD_OPTS="--port 3632 --log-level warning --jobs $(nproc) \
+	--allow 127.0.0.1 --allow 10.0.0.0/8 --allow 172.16.0.0/12 --allow 192.168.0.0/16"

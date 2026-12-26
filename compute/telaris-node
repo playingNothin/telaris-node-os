@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# telaris-node — control a Telaris Node OS machine from the Linux Mint master.
+#
+# Configuration (~/.config/telaris/node.conf, shell syntax):
+#   TELARIS_NODE_HOST=192.168.1.50
+#   TELARIS_NODE_PORT=22
+#   TELARIS_NODE_USER=root
+#   TELARIS_NODE_KEY=~/.ssh/telaris_node        # optional
+#
+# Commands:
+#   status | metrics | specs
+#   exec <cmd...>
+#   submit [--cpus N] [--mem MB] [--timeout SEC] [--name NAME] [--follow] -- <cmd...>
+#   jobs | job-status ID | job-logs ID [-f] | job-cancel ID | job-wait ID | job-result ID [DIR]
+#   put <local> <remote> | get <remote> <local>
+#   display start|stop|restart|status|set-host <master-ip>
+#   distcc-env
+#   reboot | shutdown | wait | ssh
+set -euo pipefail
+
+CONF="${TELARIS_NODE_CONF:-$HOME/.config/telaris/node.conf}"
+# shellcheck disable=SC1090
+if [ -f "$CONF" ]; then . "$CONF"; fi
+
+NODE_HOST="${TELARIS_NODE_HOST:-}"
+NODE_PORT="${TELARIS_NODE_PORT:-22}"
+NODE_USER="${TELARIS_NODE_USER:-root}"
+NODE_KEY="${TELARIS_NODE_KEY:-}"
+
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+
+need_host() {
+	[ -n "$NODE_HOST" ] || {
+		echo "telaris-node: TELARIS_NODE_HOST is not set (create $CONF)" >&2
+		exit 2
+	}
+}
+
+ssh_opts() {
+	OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -p "$NODE_PORT")
+	if [ -n "$NODE_KEY" ]; then OPTS+=(-i "$NODE_KEY"); fi
+	return 0
+}
+
+rsh() {
+	need_host
+	ssh_opts
+	ssh "${OPTS[@]}" "${NODE_USER}@${NODE_HOST}" "$@"
+}
+
+q() { printf '%q' "$1"; }
+
+# Join arguments into a shell-quoted command string safe to send over SSH.
+join_cmd() {
+	local out="" a
+	for a in "$@"; do out+="$(q "$a") "; done
+	printf '%s' "$out"
+}
+
+cmd_status() {
+	rsh 'printf "node:     %s\n" "$(hostname)"; \
+	     printf "version:  %s\n" "$(cat /etc/telaris/version 2>/dev/null || echo unknown)"; \
+	     printf "uptime:   %s\n" "$(cut -d. -f1 /proc/uptime)s"; \
+	     printf "load:     %s\n" "$(cut -d" " -f1-3 /proc/loadavg)"; \
+	     printf "memory:   %s MB free of %s MB\n" "$(awk "/MemAvailable/{printf \"%d\", \$2/1024}" /proc/meminfo)" "$(awk "/MemTotal/{printf \"%d\", \$2/1024}" /proc/meminfo)"; \
+	     printf "cpus:     %s\n" "$(nproc)"; \
+	     printf "temp:     %s\n" "$(for t in /sys/class/thermal/thermal_zone*/temp; do [ -r "$t" ] && awk "{printf \"%dC \", \$1/1000}" "$t"; done 2>/dev/null)"; \
+	     printf "distccd:  %s\n" "$(rc-service distccd status 2>/dev/null | head -1)"; \
+	     printf "display:  %s\n" "$(rc-service telaris-display status 2>/dev/null | head -1)"; \
+	     printf "ip:       %s\n" "$(ip -4 -o addr show scope global 2>/dev/null | awk "{print \$2, \$4}" | tr "\n" " ")"'
+}
+
+cmd_specs() {
+	rsh 'echo "== CPU =="; grep -m1 "model name" /proc/cpuinfo; grep -m1 "flags" /proc/cpuinfo | tr " " "\n" | grep -E "^(avx|avx2|lm)$" | tr "\n" " "; echo; nproc; \
+	     echo "== Memory =="; awk "/MemTotal|MemAvailable|SwapTotal/{print}" /proc/meminfo; \
+	     echo "== GPU =="; ls /sys/class/drm 2>/dev/null | grep -E "^card[0-9]" | grep -v -E "\-"; \
+	     echo "== Network =="; for i in /sys/class/net/*; do echo "$(basename $i) $(cat $i/address 2>/dev/null) $(cat $i/operstate 2>/dev/null)"; done; \
+	     echo "== Storage =="; lsblk -no NAME,SIZE,TYPE 2>/dev/null || ls /dev/sd* /dev/nvme* 2>/dev/null'
+}
+
+cmd_metrics() { rsh 'telaris-metrics'; }
+
+cmd_exec() {
+	[ $# -gt 0 ] || usage
+	rsh "$(join_cmd "$@")"
+}
+
+cmd_submit() {
+	local cpus="" mem="" timeout="" name="job" follow=0
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--cpus)    cpus="$2"; shift 2 ;;
+			--mem)     mem="$2"; shift 2 ;;
+			--timeout) timeout="$2"; shift 2 ;;
+			--name)    name="$2"; shift 2 ;;
+			--follow)  follow=1; shift ;;
+			--)        shift; break ;;
+			*)         break ;;
+		esac
+	done
+	[ $# -gt 0 ] || { echo "telaris-node: submit needs a command after --" >&2; exit 2; }
+
+	local args=(telaris-job run --name "$name")
+	if [ -n "$cpus" ]; then args+=(--cpus "$cpus"); fi
+	if [ -n "$mem" ]; then args+=(--mem "$mem"); fi
+	if [ -n "$timeout" ]; then args+=(--timeout "$timeout"); fi
+	args+=(--)
+	args+=("$@")
+
+	local id
+	id="$(rsh "$(join_cmd "${args[@]}")")"
+	id="$(printf '%s' "$id" | tr -d '\r' | tail -n1)"
+	echo "$id"
+	if [ "$follow" = 1 ]; then
+		rsh "telaris-job logs $(q "$id") -f" || true
+	fi
+}
+
+cmd_distcc_env() {
+	local n
+	n="$(rsh 'nproc' | tr -d '\r')"
+	echo "# source this:  eval \"\$(telaris-node distcc-env)\""
+	echo "export DISTCC_HOSTS=\"${NODE_HOST}/${n}\""
+	echo "export CC=\"distcc gcc\""
+	echo "export CXX=\"distcc g++\""
+	echo "# make -j\$(telaris-node distcc-env | ...) or just: make -j$((n * 2)) CC=\"distcc gcc\" CXX=\"distcc g++\""
+}
+
+cmd_display() {
+	local action="${1:-status}"
+	case "$action" in
+		start)    rsh 'rc-service telaris-display start' ;;
+		stop)     rsh 'rc-service telaris-display stop' ;;
+		restart)  rsh 'rc-service telaris-display restart' ;;
+		status)   rsh 'rc-service telaris-display status; cat /etc/telaris/telaris.conf 2>/dev/null | grep -E "DISPLAY_(HOST|PORT)" || true' ;;
+		set-host)
+			[ $# -ge 2 ] || { echo "usage: telaris-node display set-host <master-ip>" >&2; exit 2; }
+			rsh "sed -i 's|^TELARIS_DISPLAY_HOST=.*|TELARIS_DISPLAY_HOST=\"$2\"|' /etc/telaris/telaris.conf && rc-service telaris-display restart"
+			;;
+		*) echo "usage: telaris-node display {start|stop|restart|status|set-host <ip>}" >&2; exit 2 ;;
+	esac
+}
+
+cmd_put() {
+	need_host; ssh_opts
+	scp -q "${OPTS[@]}" "$1" "${NODE_USER}@${NODE_HOST}:$2"
+}
+cmd_get() {
+	need_host; ssh_opts
+	scp -q -r "${OPTS[@]}" "${NODE_USER}@${NODE_HOST}:$1" "$2"
+}
+
+cmd_job_result() {
+	local id="$1" dest="${2:-./telaris-job-$1}"
+	need_host; ssh_opts
+	mkdir -p "$dest"
+	rsync -a -e "ssh ${OPTS[*]}" "${NODE_USER}@${NODE_HOST}:/var/lib/telaris/jobs/$id/work/" "$dest/"
+	echo "artifacts saved to $dest"
+}
+
+cmd_wait() {
+	need_host
+	local i
+	for i in $(seq 1 60); do
+		if rsh true 2>/dev/null; then echo "node $NODE_HOST is reachable"; return 0; fi
+		sleep 1
+	done
+	echo "telaris-node: node did not become reachable" >&2
+	return 1
+}
+
+[ $# -gt 0 ] || usage
+case "$1" in
+	status)     shift; cmd_status ;;
+	metrics)    shift; cmd_metrics ;;
+	specs)      shift; cmd_specs ;;
+	exec)       shift; cmd_exec "$@" ;;
+	submit)     shift; cmd_submit "$@" ;;
+	jobs)       shift; rsh 'telaris-job list' ;;
+	job-status) shift; rsh "telaris-job status $(q "$1")" ;;
+	job-logs)   shift; rsh "telaris-job logs $(q "$1") ${2:-}" ;;
+	job-cancel) shift; rsh "telaris-job cancel $(q "$1")" ;;
+	job-wait)   shift; rsh "telaris-job wait $(q "$1")" ;;
+	job-result) shift; cmd_job_result "$@" ;;
+	put)        shift; cmd_put "$@" ;;
+	get)        shift; cmd_get "$@" ;;
+	display)    shift; cmd_display "$@" ;;
+	distcc-env) shift; cmd_distcc_env ;;
+	reboot)     shift; rsh 'reboot' || true ;;
+	shutdown)   shift; rsh 'poweroff' || true ;;
+	wait)       shift; cmd_wait ;;
+	ssh)        shift; need_host; ssh_opts; exec ssh "${OPTS[@]}" "${NODE_USER}@${NODE_HOST}" "$@" ;;
+	-h|--help)  usage ;;
+	*)          usage ;;
+esac

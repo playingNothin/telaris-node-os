@@ -1,0 +1,216 @@
+#!/bin/sh
+# telaris-job — run bounded computational jobs on the Telaris node.
+#
+# Every job runs in its own working directory, with its output captured in
+# output.log, resource limits enforced through a cgroup v2 (cpu.max,
+# memory.max) and cancellation via the job's process group.
+#
+# Usage:
+#   telaris-job run [--id ID] [--name NAME] [--cpus N] [--mem MB]
+#                   [--timeout SEC] [--dir DIR] -- COMMAND [ARGS...]
+#   telaris-job list
+#   telaris-job status ID
+#   telaris-job logs ID [-f]
+#   telaris-job cancel ID
+#   telaris-job wait ID [--timeout SEC]
+#   telaris-job result ID        (prints the job directory)
+#
+# Exit status of `run` is 0 when the job was accepted (see `status`/`exit`
+# for the command's own exit code, stored in <job>/exit).
+
+set -eu
+
+JOBROOT="${TELARIS_JOBROOT:-/var/lib/telaris/jobs}"
+CGROOT="/sys/fs/cgroup/telaris-jobs"
+
+mkdir -p "$JOBROOT"
+[ -d /sys/fs/cgroup ] && mkdir -p "$CGROOT" 2>/dev/null || true
+
+usage() {
+	sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+	exit 2
+}
+
+new_id() {
+	printf '%s-%s\n' "$(date +%Y%m%d-%H%M%S)" \
+		"$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+}
+
+job_exists() { [ -d "$JOBROOT/$1" ]; }
+
+job_status() {
+	J="$JOBROOT/$1"
+	if [ -f "$J/exit" ]; then
+		echo "done exit=$(cat "$J/exit")"
+		return 0
+	fi
+	if [ -f "$J/pid" ]; then
+		pid="$(cat "$J/pid" 2>/dev/null || true)"
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+			echo "running"
+			return 0
+		fi
+	fi
+	echo "queued"
+}
+
+cmd_run() {
+	ID=""
+	NAME="job"
+	CPUS=""
+	MEM=""
+	TIMEOUT=""
+	WORKDIR=""
+
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--id)      ID="$2"; shift 2 ;;
+			--name)    NAME="$2"; shift 2 ;;
+			--cpus)    CPUS="$2"; shift 2 ;;
+			--mem)     MEM="$2"; shift 2 ;;
+			--timeout) TIMEOUT="$2"; shift 2 ;;
+			--dir)     WORKDIR="$2"; shift 2 ;;
+			--)        shift; break ;;
+			*)         break ;;
+		esac
+	done
+
+	[ $# -gt 0 ] || { echo "telaris-job: no command given" >&2; exit 2; }
+	[ -n "$ID" ] || ID="$(new_id)"
+
+	J="$JOBROOT/$ID"
+	CG="$CGROOT/$ID"
+	mkdir -p "$J/work" "$CG" 2>/dev/null || true
+
+	{
+		echo "id=$ID"
+		echo "name=$NAME"
+		echo "cpus=$CPUS"
+		echo "mem_mb=$MEM"
+		echo "timeout=$TIMEOUT"
+		echo "submitted=$(date '+%Y-%m-%dT%H:%M:%S%z')"
+	} > "$J/meta"
+	printf '%s\n' "$@" > "$J/cmd"
+
+	# Resource limits (cgroup v2).  0/unset means "no explicit limit".
+	if [ -d "$CG" ]; then
+		if [ -n "$CPUS" ]; then
+			quota="$(awk -v c="$CPUS" 'BEGIN { printf "%d", c * 100000 }')"
+			echo "$quota 100000" > "$CG/cpu.max" 2>/dev/null || true
+		fi
+		if [ -n "$MEM" ]; then
+			echo $((MEM * 1024 * 1024)) > "$CG/memory.max" 2>/dev/null || true
+		fi
+		# Make the worker cgroup a leaf: children cannot create new subgroups.
+		[ -d "$CGROOT" ] && echo "+cpu +memory" > "$CGROOT/cgroup.subtree_control" 2>/dev/null || true
+	fi
+
+	# The generated runner sets its own pid, moves itself into the cgroup,
+	# changes into the work directory and records the exit status.
+	cat > "$J/run.sh" <<'RUNNER'
+#!/bin/sh
+J="$1"; CG="$2"; TMO="$3"; shift 3
+echo "$$" > "$J/pid"
+[ -d "$CG" ] && echo "$$" > "$CG/cgroup.procs" 2>/dev/null || true
+cd "$J/work" || { echo 97 > "$J/exit"; exit 97; }
+if [ -n "$TMO" ]; then
+	timeout "$TMO" "$@" > "$J/output.log" 2>&1
+else
+	"$@" > "$J/output.log" 2>&1
+fi
+rc=$?
+echo "$rc" > "$J/exit"
+exit "$rc"
+RUNNER
+	chmod +x "$J/run.sh"
+
+	setsid sh "$J/run.sh" "$J" "$CG" "$TIMEOUT" "$@" >/dev/null 2>&1 </dev/null &
+
+	echo "$ID"
+}
+
+cmd_list() {
+	printf '%-28s %-10s %s\n' ID STATUS NAME
+	for d in "$JOBROOT"/*; do
+		[ -d "$d" ] || continue
+		id="$(basename "$d")"
+		name="$(sed -n 's/^name=//p' "$d/meta" 2>/dev/null)"
+		printf '%-28s %-10s %s\n' "$id" "$(job_status "$id")" "${name:-job}"
+	done
+}
+
+cmd_logs() {
+	ID="$1"; shift || true
+	J="$JOBROOT/$ID"
+	[ -d "$J" ] || { echo "telaris-job: no such job: $ID" >&2; exit 1; }
+	if [ "${1:-}" = "-f" ]; then
+		touch "$J/output.log"
+		# follow until the job's exit file appears
+		tail -n +1 -f "$J/output.log" &
+		tp=$!
+		while [ ! -f "$J/exit" ]; do sleep 0.3; done
+		sleep 0.2
+		kill "$tp" 2>/dev/null || true
+		wait "$tp" 2>/dev/null || true
+	else
+		cat "$J/output.log" 2>/dev/null || true
+	fi
+}
+
+cmd_cancel() {
+	ID="$1"
+	J="$JOBROOT/$ID"
+	[ -d "$J" ] || { echo "telaris-job: no such job: $ID" >&2; exit 1; }
+	if [ -f "$J/exit" ]; then
+		echo "job already finished (exit $(cat "$J/exit"))"
+		return 0
+	fi
+	pid="$(cat "$J/pid" 2>/dev/null || true)"
+	if [ -n "$pid" ]; then
+		kill -TERM "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+		sleep 0.5
+		kill -KILL "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+	fi
+	# cgroup.kill exists on cgroup v2 >= 5.14: kill anything left in the group
+	if [ -f "$CGROOT/$ID/cgroup.kill" ]; then
+		echo 1 > "$CGROOT/$ID/cgroup.kill" 2>/dev/null || true
+	fi
+	[ -f "$J/exit" ] || echo 143 > "$J/exit"
+	echo "cancelled $ID"
+}
+
+cmd_wait() {
+	ID="$1"; shift || true
+	limit=""
+	[ "${1:-}" = "--timeout" ] && limit="$2"
+	J="$JOBROOT/$ID"
+	[ -d "$J" ] || { echo "telaris-job: no such job: $ID" >&2; exit 1; }
+	start=$(date +%s)
+	while [ ! -f "$J/exit" ]; do
+		if [ -n "$limit" ] && [ $(( $(date +%s) - start )) -ge "$limit" ]; then
+			echo "telaris-job: wait timed out" >&2
+			exit 124
+		fi
+		sleep 0.25
+	done
+	exit "$(cat "$J/exit")"
+}
+
+cmd_clean() {
+	# Remove finished jobs older than N days (default 7)
+	days="${1:-7}"
+	find "$JOBROOT" -mindepth 1 -maxdepth 1 -type d -mtime "+$days" \
+		-exec sh -c 'rm -rf "$1"; rmdir "/sys/fs/cgroup/telaris-jobs/$(basename "$1")" 2>/dev/null' _ {} \;
+}
+
+case "${1:-}" in
+	run)    shift; cmd_run "$@" ;;
+	list)   cmd_list ;;
+	status) shift; job_exists "${1:?job id}"; echo "$(job_status "$1")" ;;
+	logs)   shift; cmd_logs "$@" ;;
+	cancel) shift; cmd_cancel "$@" ;;
+	wait)   shift; cmd_wait "$@" ;;
+	result) shift; echo "$JOBROOT/$1" ;;
+	clean)  shift; cmd_clean "$@" ;;
+	*)      usage ;;
+esac

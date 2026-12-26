@@ -1,0 +1,15 @@
+#!/sbin/openrc-run
+# Telaris Node OS — metrics collector daemon
+description="Telaris metrics collector"
+
+command="/usr/local/bin/telaris-metrics"
+command_args="daemon"
+command_background="yes"
+pidfile="/run/telaris-metrics.pid"
+output_log="/var/log/telaris/metrics.log"
+error_log="/var/log/telaris/metrics.log"
+
+depend() {
+	after telaris-tweaks
+	use net
+}

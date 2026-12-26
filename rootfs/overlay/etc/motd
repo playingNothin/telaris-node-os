@@ -1,0 +1,5 @@
+Telaris Node OS — dedicated compute node + extended display
+  metrics:    telaris-metrics
+  jobs:       telaris-job list
+  recovery:   telaris-recovery status
+  version:    cat /etc/telaris/version

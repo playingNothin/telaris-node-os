@@ -1,0 +1,47 @@
+#!/sbin/openrc-run
+# Telaris Node OS — network display receiver service
+description="Telaris network display receiver"
+
+DAEMON="/usr/local/bin/telaris-display"
+PIDFILE="/run/telaris-display.pid"
+LOG="/var/log/telaris/display.log"
+
+depend() {
+	need net
+	after telaris-tweaks
+}
+
+start() {
+	. /etc/telaris/telaris.conf 2>/dev/null || true
+
+	if [ -f /run/telaris/recovery ]; then
+		einfo "recovery mode — telaris-display skipped"
+		return 0
+	fi
+	if [ -z "${TELARIS_DISPLAY_HOST:-}" ]; then
+		einfo "TELARIS_DISPLAY_HOST not set — display receiver skipped"
+		return 0
+	fi
+
+	mkdir -p /var/log/telaris
+	ebegin "Starting Telaris network display receiver (${TELARIS_DISPLAY_HOST}:${TELARIS_DISPLAY_PORT:-5000})"
+	start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
+		--stdout "$LOG" --stderr "$LOG" --exec "$DAEMON"
+	eend $?
+}
+
+stop() {
+	ebegin "Stopping Telaris network display receiver"
+	start-stop-daemon --stop --pidfile "$PIDFILE" --retry TERM/5/KILL/5 --quiet
+	rm -f "$PIDFILE"
+	eend $?
+}
+
+status() {
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		einfo "telaris-display is running"
+		return 0
+	fi
+	einfo "telaris-display is stopped"
+	return 3
+}

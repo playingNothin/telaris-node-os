@@ -1,0 +1,55 @@
+#!/sbin/openrc-run
+# Telaris Node OS — early boot tweaks:
+#   * cgroup v2 hierarchy for the compute worker
+#   * sysctls
+#   * recovery-mode marker
+#   * discover the Ethernet interface so /etc/network/interfaces is correct
+description="Telaris Node OS boot tweaks and cgroup setup"
+
+depend() {
+	before networking telaris-metrics telaris-display distccd
+	after sysfs
+}
+
+start() {
+	ebegin "Telaris node tweaks"
+	mkdir -p /run/telaris /var/log/telaris /var/lib/telaris/jobs
+
+	# cgroup v2 (the initramfs already mounts it; keep this idempotent for
+	# boots that bypass this initramfs).
+	if [ -d /sys/fs/cgroup ] && ! mountpoint -q /sys/fs/cgroup 2>/dev/null; then
+		mount -t cgroup2 cgroup2 /sys/fs/cgroup 2>/dev/null
+	fi
+	mkdir -p /sys/fs/cgroup/telaris-jobs 2>/dev/null
+	if [ -d /sys/fs/cgroup/telaris-jobs ]; then
+		echo "+cpu +memory" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+	fi
+
+	# Recovery boot entry (telaris.recovery=1 on the kernel command line).
+	if [ -f /run/telaris-recovery ]; then
+		touch /run/telaris/recovery
+	fi
+
+	if [ -f /etc/sysctl.d/99-telaris.conf ] && command -v sysctl >/dev/null 2>&1; then
+		sysctl -q -p /etc/sysctl.d/99-telaris.conf 2>/dev/null
+	fi
+
+	# Ensure the primary wired interface has an entry in
+	# /etc/network/interfaces (names vary: eth0, enp3s0, eno1, ...).
+	if [ -f /etc/network/interfaces ] && ! grep -q '^# telaris-managed' /etc/network/interfaces 2>/dev/null; then
+		for i in /sys/class/net/*; do
+			n="${i##*/}"
+			[ "$n" = "lo" ] && continue
+			[ -e "$i/device" ] || continue
+			[ "$(cat "$i/type" 2>/dev/null)" = "1" ] || continue
+			if ! grep -q "^iface $n" /etc/network/interfaces 2>/dev/null; then
+				# add the interface automatically unless the admin set one
+				if ! grep -q '^# telaris-keep' /etc/network/interfaces 2>/dev/null; then
+					printf '\n# telaris-managed\nauto %s\niface %s inet dhcp\n' "$n" "$n" >> /etc/network/interfaces
+				fi
+			fi
+		done
+	fi
+
+	eend 0
+}

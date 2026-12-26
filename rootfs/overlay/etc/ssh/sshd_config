@@ -1,0 +1,23 @@
+# Telaris Node OS — sshd configuration
+# Key-only access for the master PC.  Password logins are disabled.
+
+Port 22
+AddressFamily any
+ListenAddress 0.0.0.0
+
+HostKey /etc/ssh/ssh_host_rsa_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_ed25519_key
+
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthorizedKeysFile .ssh/authorized_keys /etc/telaris/authorized_keys
+
+UseDNS no
+PrintMotd no
+X11Forwarding no
+AllowTcpForwarding yes
+AllowAgentForwarding no
+Subsystem sftp /usr/lib/ssh/sftp-server

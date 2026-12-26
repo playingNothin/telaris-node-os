@@ -1,0 +1,6 @@
+# Telaris Node OS — network interfaces
+# The telaris-tweaks service adds the primary Ethernet interface here
+# automatically if it is missing (interface names differ per machine).
+
+auto lo
+iface lo inet loopback
