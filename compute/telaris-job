@@ -94,6 +94,8 @@ cmd_run() {
 
 	# Resource limits (cgroup v2).  0/unset means "no explicit limit".
 	if [ -d "$CG" ]; then
+		# enable the controllers in the parent before writing limits
+		[ -d "$CGROOT" ] && echo "+cpu +memory" > "$CGROOT/cgroup.subtree_control" 2>/dev/null || true
 		if [ -n "$CPUS" ]; then
 			quota="$(awk -v c="$CPUS" 'BEGIN { printf "%d", c * 100000 }')"
 			echo "$quota 100000" > "$CG/cpu.max" 2>/dev/null || true
@@ -101,8 +103,6 @@ cmd_run() {
 		if [ -n "$MEM" ]; then
 			echo $((MEM * 1024 * 1024)) > "$CG/memory.max" 2>/dev/null || true
 		fi
-		# Make the worker cgroup a leaf: children cannot create new subgroups.
-		[ -d "$CGROOT" ] && echo "+cpu +memory" > "$CGROOT/cgroup.subtree_control" 2>/dev/null || true
 	fi
 
 	# The generated runner sets its own pid, moves itself into the cgroup,

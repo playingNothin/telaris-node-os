@@ -57,6 +57,8 @@ cp -a "$REPO/rootfs/overlay/." "$TARGET/"
 # Alpine's (e.g. /etc, /root).  sshd StrictModes refuses group-writable
 # directories, so strip group/other write from every directory.
 find "$TARGET" -type d -exec chmod go-w {} +
+# /tmp and /var/tmp must stay world-writable (distccd runs as user distcc)
+chmod 1777 "$TARGET/tmp" "$TARGET/var/tmp" 2>/dev/null || true
 
 install -m 0755 "$REPO/compute/telaris-job" "$TARGET/usr/local/bin/telaris-job"
 install -m 0755 "$REPO/display/telaris-display" "$TARGET/usr/local/bin/telaris-display"

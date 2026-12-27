@@ -211,3 +211,6 @@ CONFIG_ATH9K=y
 CONFIG_ATH10K=y
 CONFIG_ATH10K_PCI=y
 CONFIG_BRCMFMAC=y
+
+# --- CPU bandwidth limits for telaris-job (cpu.max) ---
+CONFIG_CFS_BANDWIDTH=y
