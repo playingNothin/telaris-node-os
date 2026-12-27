@@ -128,6 +128,9 @@ start_wm() {
 audio_source() {
 	local s
 	if command -v pactl >/dev/null 2>&1; then
+		# prefer the dedicated "Telaris LG" output sink when present
+		s=$(pactl list short sources 2>/dev/null | awk '$2 == "telaris_lg.monitor" {print $2; exit}')
+		if [ -n "$s" ]; then echo "$s"; return 0; fi
 		s=$(pactl get-default-sink 2>/dev/null || true)
 		if [ -n "$s" ]; then echo "${s}.monitor"; return 0; fi
 		s=$(pactl list short sources 2>/dev/null | awk '$2 ~ /\.monitor$/ {print $2; exit}')

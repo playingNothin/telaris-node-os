@@ -26,8 +26,12 @@ def monitor_on():
 
 
 def enable():
-    sh("xrandr", "--addmode", OUT, "1920x1080")
-    sh("xrandr", "--output", OUT, "--mode", "1920x1080", "--left-of", PRIMARY)
+    # telaris-virtual-monitor does the RandR provider setup (evdi sink) and
+    # positions the output left of the primary monitor
+    sh("/home/miguelfxx/.local/bin/telaris-virtual-monitor")
+    if not monitor_on():
+        sh("xrandr", "--addmode", OUT, "1920x1080")
+        sh("xrandr", "--output", OUT, "--mode", "1920x1080", "--left-of", PRIMARY)
 
 
 def disable():

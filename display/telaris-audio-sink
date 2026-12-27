@@ -1,0 +1,9 @@
+#!/bin/sh
+# telaris-audio-sink — create the "Telaris LG" PipeWire/PulseAudio output
+# sink if it doesn't exist.  Selecting "Telaris LG" in the sound settings
+# routes the audio to the LG speakers (captured by telaris-display-master).
+if pactl list short sinks 2>/dev/null | grep -q telaris_lg; then
+	exit 0
+fi
+pactl load-module module-null-sink sink_name=telaris_lg \
+	sink_properties=device.description="Telaris LG" >/dev/null 2>&1 || true
