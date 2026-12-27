@@ -145,7 +145,8 @@ start_audio_loop() {
 	: > "$AUDIO_RUNNING"
 	( while [ -f "$AUDIO_RUNNING" ]; do
 		ffmpeg -hide_banner -loglevel error -nostdin -f pulse -i "$src" \
-			-vn -c:a aac -b:a 128k -f mpegts -listen 1 "tcp://0.0.0.0:${AUDIO_PORT}" || true
+			-vn -c:a aac -b:a 128k -f mpegts -muxdelay 0 -muxpreload 0 -flush_packets 1 \
+			-listen 1 "tcp://0.0.0.0:${AUDIO_PORT}" || true
 		[ -f "$AUDIO_RUNNING" ] && sleep 0.3
 	  done ) >>"$AUDIO_LOG" 2>&1 &
 	echo $! > "$AUDIO_PID"
